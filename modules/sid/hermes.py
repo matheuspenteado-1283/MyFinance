@@ -1,8 +1,9 @@
 """Ligação ao agente Hermes na VPS (API compatível com OpenAI).
 
-O Hermes só traduz a frase do usuário numa operação. Quem consulta, escolhe os lançamentos, altera e
+No chat, o Hermes só traduz a frase do usuário numa operação. Quem consulta, escolhe os lançamentos, altera e
 grava é o MyFinance. Sai do app a frase, sem e-mails, IBAN, números longos ou nomes registados, e a lista de
-categorias. Nunca saem lançamentos, valores do extrato, contas ou o usuário.
+categorias. Nunca saem lançamentos, contas ou o usuário. A leitura de extratos, com outras regras, está em
+modules/extratos/agente.py e usa daqui `configurado`, `perguntar` e `motivo`.
 
 Ambiente: HERMES_URL, HERMES_API_KEY e, se for preciso, HERMES_MODEL.
 """
@@ -75,9 +76,9 @@ def limpar(texto, nomes=()):
     return ' '.join(s.split())[:500]
 
 
-def _motivo(erro):
+def motivo(erro, tempo=_TIMEOUT):
     if isinstance(erro, requests.Timeout):
-        return f'ele demorou demais (mais de {_TIMEOUT} segundos)'
+        return f'ele demorou demais (mais de {tempo} segundos)'
     if isinstance(erro, requests.HTTPError) and erro.response is not None:
         return f'ele recusou o pedido (código {erro.response.status_code})'
     if isinstance(erro, requests.ConnectionError):
@@ -100,7 +101,7 @@ def _ler_operacao(texto):
 _SO_JSON = 'Responda ao pedido anterior só com o JSON da operação, sem mais nenhuma palavra.'
 
 
-def _perguntar(mensagens, limite):
+def perguntar(mensagens, limite):
     r = requests.post(
         os.environ['HERMES_URL'].rstrip('/') + '/v1/chat/completions',
         headers={'Authorization': f'Bearer {os.environ["HERMES_API_KEY"]}'},
@@ -126,17 +127,17 @@ def pedir_operacao(mensagem, ctx, hoje):
         {'role': 'user', 'content': limpa}]
     limite = time.monotonic() + _TIMEOUT
     try:
-        texto = _perguntar(mensagens, limite)
+        texto = perguntar(mensagens, limite)
         try:
             op = _ler_operacao(texto)
         except ValueError:
             # Respondeu a conversar. Pede-se uma vez o formato certo, dentro do mesmo tempo.
             logger.info('[sid] Hermes respondeu sem JSON: %.120r', texto)
             mensagens += [{'role': 'assistant', 'content': texto[:1000]}, {'role': 'user', 'content': _SO_JSON}]
-            op = _ler_operacao(_perguntar(mensagens, limite))
+            op = _ler_operacao(perguntar(mensagens, limite))
     except Exception as e:
-        logger.warning('[sid] Hermes sem resposta válida: %s, %s', type(e).__name__, _motivo(e))
-        raise HermesIndisponivel(_motivo(e)) from e
+        logger.warning('[sid] Hermes sem resposta válida: %s, %s', type(e).__name__, motivo(e))
+        raise HermesIndisponivel(motivo(e)) from e
     for parte in ('filtro', 'mudar', 'lancamento'):
         if isinstance(op.get(parte), dict) and op[parte].get('categoria') in rotulos:
             op[parte]['categoria'] = rotulos[op[parte]['categoria']]

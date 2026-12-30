@@ -78,3 +78,5 @@ body.is-authenticated #reviewSection.full-screen-mode .action-bar { padding-righ
     .sid-abrir { transition: none; }
     .sid-pensando { animation: none; }
 }
+
+.sid-avisos { margin: 8px 0; padding: 8px 11px; border-left: 3px solid #e0b45c; background: rgba(224, 180, 92, 0.1); border-radius: 6px; }

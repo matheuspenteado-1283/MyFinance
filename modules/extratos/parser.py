@@ -4,7 +4,6 @@ import dateutil.parser
 import uuid
 import re
 import pdfplumber
-from bs4 import BeautifulSoup
 
 from .categorizer import NAO_CATEGORIZADO
 from .moeda import detectar_em_texto, normalizar
@@ -216,79 +215,16 @@ def _df_to_transactions(df, filepath='', moeda_extrato=None):
 
 
 def _read_xml_xls(filepath):
+    """Excel em XML (extensão .xls ou .xml), ou None se o arquivo não for um."""
+    import xml.etree.ElementTree as ET
+    from .abrir import _excel_xml
     try:
-        content = None
-        for enc in ('utf-8-sig', 'utf-16', 'utf-8', 'latin-1'):
-            try:
-                with open(filepath, 'r', encoding=enc, errors='ignore') as f:
-                    content = f.read()
-                if '<?xml' in content:
-                    break
-                content = None
-            except Exception:
-                content = None
-        if not content:
-            return None
-        if '<?xml' not in content or ('Workbook' not in content and 'worksheet' not in content.lower()):
-            return None
-
-        # Use lxml.etree directly for correct namespace + ss:Index handling
-        try:
-            import lxml.etree as ET
-            root = ET.fromstring(content.encode('utf-8', errors='ignore'))
-            data = []
-            for row in root.xpath('//*[local-name()="Row"]'):
-                row_data = []
-                for cell in row:
-                    if not (cell.tag.endswith('}Cell') or cell.tag == 'Cell'):
-                        continue
-                    # ss:Index may be stored as {namespace_uri}Index by lxml
-                    idx_attr = None
-                    for attr_key, attr_val in cell.attrib.items():
-                        if attr_key.endswith('}Index') or attr_key in ('Index', 'ss:Index'):
-                            idx_attr = attr_val
-                            break
-                    if idx_attr:
-                        target = int(idx_attr) - 1  # 1-based → 0-based
-                        while len(row_data) < target:
-                            row_data.append('')
-                    data_els = [c for c in cell if c.tag.endswith('}Data') or c.tag == 'Data']
-                    row_data.append(data_els[0].text or '' if data_els else '')
-                if any(row_data):
-                    data.append(row_data)
-            if data:
-                max_len = max(len(r) for r in data)
-                padded = [r + [''] * (max_len - len(r)) for r in data]
-                return pd.DataFrame(padded)
-        except Exception:
-            pass
-
-        # Fallback: BeautifulSoup (handles some edge cases lxml misses)
-        soup = BeautifulSoup(content, 'xml')
-        data = []
-        for row in soup.find_all('Row'):
-            row_data = []
-            for cell in row.find_all('Cell'):
-                idx_attr = None
-                for key in cell.attrs:
-                    if 'Index' in str(key):
-                        idx_attr = cell.attrs[key]
-                        break
-                if idx_attr:
-                    target = int(idx_attr) - 1
-                    while len(row_data) < target:
-                        row_data.append('')
-                data_tag = cell.find('Data')
-                row_data.append(data_tag.text if data_tag else '')
-            if any(row_data):
-                data.append(row_data)
-        if data:
-            max_len = max(len(r) for r in data)
-            padded = [r + [''] * (max_len - len(r)) for r in data]
-            return pd.DataFrame(padded)
-    except Exception:
-        pass
-    return None
+        with open(filepath, 'rb') as f:
+            raiz = ET.fromstring(f.read())
+    except (OSError, ET.ParseError):
+        return None
+    folha = next((x for x in _excel_xml(raiz) if x.linhas), None)
+    return pd.DataFrame(folha.linhas) if folha else None
 
 
 def _moeda_do_texto(texto):
@@ -800,64 +736,6 @@ def process_file(filepath):
         return transactions
 
     return []
-
-
-def _debug_file(filepath):
-    """Returns diagnostic info about why a file produced 0 transactions."""
-    import traceback
-    info = {'file': os.path.basename(filepath), 'steps': []}
-    try:
-        ext = filepath.lower().split('.')[-1]
-        info['ext'] = ext
-
-        if ext in ('xls', 'xlsx', 'xml'):
-            # Step 1: XML parse
-            try:
-                df_xml = _read_xml_xls(filepath)
-                if df_xml is not None:
-                    info['steps'].append({
-                        'method': 'xml',
-                        'rows': len(df_xml),
-                        'cols': list(df_xml.columns[:10]),
-                        'sample': df_xml.head(5).astype(str).values.tolist(),
-                    })
-                    txns = _df_to_transactions(df_xml, filepath=filepath)
-                    info['steps'][-1]['transactions'] = len(txns)
-                else:
-                    info['steps'].append({'method': 'xml', 'result': 'None (not XML format)'})
-            except Exception as e:
-                info['steps'].append({'method': 'xml', 'error': str(e)})
-
-            # Step 2: openpyxl
-            try:
-                df2 = pd.read_excel(filepath)
-                info['steps'].append({
-                    'method': 'openpyxl',
-                    'rows': len(df2),
-                    'cols': list(df2.columns[:10]),
-                })
-                txns2 = _df_to_transactions(df2, filepath=filepath)
-                info['steps'][-1]['transactions'] = len(txns2)
-            except Exception as e:
-                info['steps'].append({'method': 'openpyxl', 'error': str(e)})
-
-            # Step 3: xlrd
-            try:
-                df3 = pd.read_excel(filepath, engine='xlrd')
-                info['steps'].append({
-                    'method': 'xlrd',
-                    'rows': len(df3),
-                    'cols': list(df3.columns[:10]),
-                })
-                txns3 = _df_to_transactions(df3, filepath=filepath)
-                info['steps'][-1]['transactions'] = len(txns3)
-            except Exception as e:
-                info['steps'].append({'method': 'xlrd', 'error': str(e)})
-
-    except Exception as e:
-        info['error'] = str(e)
-        info['trace'] = traceback.format_exc()
-    return info
 
 
 def process_despesas_file(filepath):

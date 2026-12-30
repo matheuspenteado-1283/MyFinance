@@ -6,6 +6,7 @@ requests
 pdfplumber
 beautifulsoup4
 python-dateutil
+regex
 xlrd
 psycopg2-binary
 gunicorn

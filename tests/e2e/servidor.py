@@ -36,6 +36,21 @@ exchange_api.requests.get = lambda url, params=None, **_k: Resposta(url, params)
 from app import create_app  # noqa: E402
 from flask import session  # noqa: E402
 
+# Agente de mentira na leitura de extratos. Nada sai para a rede.
+import json  # noqa: E402
+from amostras import agente_ideal  # noqa: E402
+from modules.extratos import agente  # noqa: E402
+
+_LIDO = {'moeda': 'EUR', 'lancamentos': [{'data': '2026-11-12', 'descricao': 'TALHO DA FOTO', 'valor': -18.3, 'saldo': None}]}
+
+
+def _responder(mensagens, _limite):
+    conteudo = mensagens[1]['content']
+    return json.dumps(_LIDO if isinstance(conteudo, list) else agente_ideal(json.loads(conteudo)))
+
+
+agente._perguntar = _responder
+
 app = create_app()
 app.config['UPLOAD_FOLDER'] = tempfile.mkdtemp()
 

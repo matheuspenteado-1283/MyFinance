@@ -48,6 +48,12 @@ def _hoje(corpo):
         return datetime.date.today()
 
 
+def _marcar(comentarios, hoje):
+    """Deixa registado que foi a SID a lançar, e em que dia: SID-DDMMAA."""
+    marca, texto = f'SID-{hoje:%d%m%y}', (comentarios or '').strip()
+    return texto if marca.lower() in texto.lower() else f'{texto} {marca}'.strip()
+
+
 def _operacao(corpo, ctx):
     """Do botão, do texto ou, se o app não entender o texto, do Hermes."""
     if corpo.get('operacao'):
@@ -195,14 +201,15 @@ def lancar_confirmado():
     novo = validar({'acao': 'lancar', 'lancamento': corpo.get('lancamento')}, ctx)['lancamento']
     t, achada, _ = lancar.montar(user, novo, ctx, _hoje(corpo), db.moedas_das_contas(user))
     r = save_despesas_mensais_batch(user, [_para_despesa(
-        t, data=t['data'], descricao=t['descricao'], valor_original=t['valor_original'])])
+        t, data=t['data'], descricao=t['descricao'], valor_original=t['valor_original'],
+        comentarios=_marcar(t['comentarios'], _hoje(corpo)))])
     if not r['saved']:
         return jsonify({'resposta': 'Já existe um lançamento igual nesta conta e nesta data. Não gravei outro.'})
     if t['categoria'] not in (NAO_CATEGORIZADO, achada['categoria']):
         db.aprender_agora(user, _regras([{**t, 'mudou': True}]))
     receita = ' Para aparecer em Receitas Mensais, use lá o botão “Sincronizar de Despesas”.' if t['receita'] else ''
     return jsonify({'resposta': f'Lançado em Despesas Mensais: {t["descricao"]}, categoria {t["categoria"]}, '
-                                f'período {mes_br(t["periodo"])}.{receita}',
+                                f'período {mes_br(t["periodo"])}, marcado com {_marcar("", _hoje(corpo))}.{receita}',
                     'gravados': 1, 'periodo': t['periodo']})
 
 
@@ -336,9 +343,10 @@ def gravar():
         if validas and t.get('categoria') not in validas:
             t['categoria'] = NAO_CATEGORIZADO
     r = save_despesas_mensais_batch(user, [
-        _para_despesa(t, data=t.get('data'), descricao=t.get('descricao'), valor_original=t.get('valor_original')) for t in linhas])
+        _para_despesa(t, data=t.get('data'), descricao=t.get('descricao'), valor_original=t.get('valor_original'),
+                      comentarios=_marcar(t.get('comentarios'), _hoje(corpo))) for t in linhas])
     db.aprender_agora(user, _regras(linhas))
-    texto = f'Gravei {plural(r["saved"])} em Despesas Mensais.'
+    texto = f'Gravei {plural(r["saved"])} em Despesas Mensais, com {_marcar("", _hoje(corpo))} nos comentários.'
     if r['skipped_duplicates']:
         texto += f' {plural(r["skipped_duplicates"])} já existiam e ficaram de fora.'
     return jsonify({'resposta': texto, 'gravados': r['saved']})

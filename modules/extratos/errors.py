@@ -28,3 +28,20 @@ class LayoutDesconhecido(ExtratoError):
 class ReceitaFalhou(ExtratoError):
     """A receita existe mas não extraiu nada — provável mudança de layout do banco."""
     codigo = 'receita_falhou'
+
+
+class ArquivoVazio(ExtratoError):
+    codigo = 'arquivo_vazio'
+
+
+class ArquivoImagem(ExtratoError):
+    """Foto que não abre."""
+    codigo = 'arquivo_imagem'
+
+
+class ArquivoComSenha(ExtratoError):
+    codigo = 'arquivo_com_senha'
+
+
+class SemLancamentos(ExtratoError):
+    codigo = 'sem_lancamentos'
