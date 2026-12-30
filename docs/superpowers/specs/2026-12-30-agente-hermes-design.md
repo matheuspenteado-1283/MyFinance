@@ -120,6 +120,22 @@ a calculá-la como informação auxiliar, só para esses totais. Não substitui 
 revisão, só aparece quando a moeda não é EUR. Se a cotação falhar, o campo fica vazio, com aviso, e pode
 ser recalculado depois. Um total que dependa dele mostra que está incompleto.
 
+#### 4.2.3 Leitura de extratos pelo agente
+
+Pedido do Matheus em 2026-12-30: nenhuma regra fixa deve impedir a leitura de um extrato. O agente aprende o formato e
+passa-o para o formato do MyFinance.
+
+- `abrir.py` chega às células ou às linhas de texto, pelo conteúdo do arquivo e não pela extensão. Não interpreta nada.
+- `mascara.py` troca letras por X e algarismos por 9. Só passam em claro palavras de uma lista fechada de termos de extrato.
+- `agente.py` mostra essa amostra ao Hermes, que diz onde está cada coisa. Uma indicação que não serve volta para ele uma
+  vez, com o motivo. O que ele indica fica guardado por usuário e conta (`extrato_receitas`, origem `agente`), sem dados.
+- `converter.py` copia datas, descrições e valores do arquivo original. O saldo de cada linha confirma ou corrige os sinais.
+- **Fotos e PDF digitalizados** não se podem mascarar. Com autorização do Matheus ("mande para ele sem mascarar"), seguem
+  inteiros para o Hermes, que transcreve. A SID avisa sempre para conferir os valores.
+- Se o agente não responder, usa-se a leitura antiga (`parser.py`), com aviso. Se nem ela ler, a SID diz o motivo.
+- "Ler de novo" esquece o que foi aprendido para aquele formato e volta a perguntar ao agente.
+- Tudo o que a SID lança ou grava leva `SID-DDMMAA` nos comentários, com o dia da gravação.
+
 #### 4.2.2 Chat da SID
 
 Pedido do Matheus em 2026-12-30: o agente é um chat, a **SID**, aberto pelo símbolo dela no canto da tela
@@ -166,7 +182,8 @@ dele, e depois faz as correções em massa que ele pedir por escrito.
 | Descrição limpa, por exemplo "CONTINENTE PALMELA" | E-mail ou identificação do usuário |
 | Lista de categorias do usuário | Valor, saldo, data, conta bancária |
 | Se é despesa ou receita | Nome de pessoa, IBAN, NIF, CPF, cartão, telefone |
-| Amostra mascarada do formato, com símbolos de moeda (só na conversão) | O extrato |
+| Amostra mascarada do formato, com símbolos de moeda (só na conversão) | O extrato em Excel, CSV ou PDF com texto |
+| Fotos e PDF digitalizados, inteiros (autorizado pelo Matheus em 2026-12-30) | |
 
 Regras da limpeza:
 
@@ -298,8 +315,7 @@ A versão nova da conversão existe e passa nos 10 testes, mas a tela não a usa
 a moeda (assume EUR ou BRL), calcular o equivalente em EUR, categorizar e gravar.
 
 - [ ] Completar a moeda, o equivalente em EUR, a categoria e a gravação no fluxo novo (`/extratos/importar`).
-- [ ] O Hermes passa a identificar as colunas de um formato novo, só com a amostra mascarada, no lugar da
-      chamada direta em `modules/extratos/induction.py`. O cálculo continua no app.
+- [x] O Hermes identifica as colunas de um formato novo, só com a amostra mascarada (ver 4.2.3).
 - [ ] Comparar o fluxo novo com o antigo nos mesmos extratos antes de trocar a tela.
 - [ ] Mapeador manual de colunas quando nem o agente reconhecer.
 

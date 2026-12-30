@@ -1,6 +1,7 @@
 import hashlib
 import io
 import os
+import time
 import traceback
 from collections import Counter
 
@@ -8,7 +9,7 @@ import pandas as pd
 from flask import request, jsonify, send_file, current_app, session
 
 from . import bp
-from .parser import process_file, process_despesas_file, _debug_file
+from .parser import process_file, process_despesas_file
 from .db import (
     save_category_rule,
     buscar_receita_por_fingerprint,
@@ -23,8 +24,8 @@ from .db import (
 )
 from .categorizer import Categorizador
 from .moeda import aplicar_moeda_e_cambio
-from . import fingerprint, anonymizer, validator, recipes, induction, standard
-from .errors import ExtratoError, LayoutDesconhecido, ArquivoIlegivel, ReceitaFalhou
+from . import agente, fingerprint, anonymizer, validator, recipes, induction, standard
+from .errors import ExtratoError, LayoutDesconhecido, SemLancamentos
 from config import allowed_file, caminho_upload
 from exchange_api import cotacao_ou_none
 from modules.auth import login_required
@@ -86,6 +87,26 @@ def _marcar_suspeitas(txns, resultado):
         t['suspeita'] = t.get('linha_idx') in suspeitas
 
 
+def _ler_arquivo(file, user, conta, limite, reler):
+    """O agente lê e o app converte. Sem agente, ainda se tenta a leitura antiga, e o usuário fica a saber."""
+    filepath = _salvar_upload(file)
+    try:
+        with open(filepath, 'rb') as f:
+            dados = f.read()
+        try:
+            return agente.ler(dados, user, conta, limite, reler)
+        except (agente.AgenteIndisponivel, SemLancamentos) as e:
+            antigas = process_file(filepath)
+            if not antigas:
+                raise
+            for t in antigas:
+                t.setdefault('receita', not t['is_debit'])
+            motivo = f'o agente não leu este arquivo ({e.mensagem.rstrip(".")})'
+            return antigas, {'como': 'leitura antiga', 'avisos': [f'{motivo}: usei a leitura antiga, confira valores e sinais']}
+    finally:
+        _remover_upload(filepath)
+
+
 @bp.route('/upload', methods=['POST'])
 @login_required
 def upload_file():
@@ -98,30 +119,35 @@ def upload_file():
         return jsonify({'error': 'Nenhum arquivo selecionado'}), 400
 
     user_email = session['user_email']
-    all_transactions = []
-    debug_info = []
+    conta = request.form.get('conta_bancaria')
+    limite = time.monotonic() + agente.TEMPO_TOTAL
+    all_transactions, leituras, falhas = [], [], []
 
     for file in files:
-        if file and allowed_file(file.filename):
-            filepath = _salvar_upload(file)
-            try:
-                file_transactions = process_file(filepath)
-                debug_info.append(_debug_file(filepath))
-                all_transactions.extend(file_transactions)
-            except Exception as e:
-                debug_info.append({'file': file.filename, 'error': str(e),
-                                   'trace': traceback.format_exc()})
-            finally:
-                _remover_upload(filepath)
+        if not file:
+            continue
+        try:
+            txns, info = _ler_arquivo(file, user_email, conta, limite, request.form.get('reler') == '1')
+            all_transactions.extend(txns)
+            leituras.append({'arquivo': file.filename, 'lancamentos': len(txns), **info})
+        except agente.AgenteIndisponivel as e:
+            falhas.append({'arquivo': file.filename, 'motivo': f'O agente não leu este arquivo: {e.mensagem}.'})
+        except ExtratoError as e:
+            falhas.append({'arquivo': file.filename, 'motivo': e.mensagem})
+        except Exception as e:
+            # Sem o conteúdo do extrato no log: só o tipo do erro e onde foi.
+            onde = traceback.extract_tb(e.__traceback__)[-1]
+            print(f'[extratos] erro ao ler: {type(e).__name__} em {os.path.basename(onde.filename)}:{onde.lineno}', flush=True)
+            falhas.append({'arquivo': file.filename, 'motivo': 'Houve um erro meu ao ler este arquivo.'})
 
-    if len(all_transactions) == 0:
+    if not all_transactions:
+        varios = len(falhas) > 1
         return jsonify({
-            'error': 'Nenhuma transação foi extraída dos arquivos. Verifique os formatos ou as colunas.',
-            'transactions': [],
-            'debug': debug_info,
+            'error': ' '.join(f'{f["arquivo"]}: {f["motivo"]}' if varios else f['motivo'] for f in falhas)
+                     or 'Não encontrei lançamentos.',
+            'transactions': [], 'falhas': falhas,
         }), 400
 
-    conta = request.form.get('conta_bancaria')
     aplicar_moeda_e_cambio(all_transactions, get_moeda_conta(user_email, conta))
 
     categorizador = Categorizador.do_usuario(user_email)
@@ -138,6 +164,8 @@ def upload_file():
         'message': f'Extração concluída: {len(all_transactions)} transações processadas.',
         'transactions': all_transactions,
         'medicao_id': medicao_id,
+        'leituras': leituras,
+        'falhas': falhas,
     }), 200
 
 

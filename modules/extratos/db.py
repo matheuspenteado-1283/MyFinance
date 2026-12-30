@@ -161,6 +161,25 @@ def criar_receita(fingerprint: str, spec: dict, *, banco_label='Desconhecido',
     return dict(row) if row else None
 
 
+def guardar_formato(digital: str, spec: dict, formato: str, user_email: str):
+    """O que o agente indicou para um formato de extrato desta conta. Só a estrutura, sem dados."""
+    conn = get_connection()
+    conn.execute('''
+        INSERT INTO extrato_receitas (fingerprint, formato, spec, origem, criada_por)
+        VALUES (%s, %s, %s, 'agente', %s)
+        ON CONFLICT (fingerprint) DO UPDATE SET spec = EXCLUDED.spec, atualizada_em = NOW()
+    ''', (digital, formato, json.dumps(spec, ensure_ascii=False), user_email))
+    conn.commit()
+    conn.close()
+
+
+def esquecer_formato(digital: str):
+    conn = get_connection()
+    conn.execute("DELETE FROM extrato_receitas WHERE fingerprint = %s AND origem = 'agente'", (digital,))
+    conn.commit()
+    conn.close()
+
+
 def promover_receita(receita_id: int, *, executou=True):
     conn = get_connection()
     c = conn.cursor()

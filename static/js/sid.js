@@ -10,6 +10,7 @@
     let pedidoPendente = '';    // texto enviado junto com o anexo
     let desfazer = null;        // () => Promise: repõe a última correção
     let conta = '';
+    let ultimoEnvio = null;     // { arquivos, conta, ids }: para ler outra vez se o agente errou
     let perguntou = false;      // a última mensagem da SID espera um sim ou não
 
     const plural = (n, um, varios) => `${n} ${n === 1 ? um : varios}`;
@@ -117,10 +118,11 @@
     }
 
     async function anexarArquivos(lista) {
-        const aceites = [...lista].filter(f => /\.(pdf|csv|xlsx?|xml)$/i.test(f.name));
-        if (!aceites.length) return falha('Só consigo ler PDF, CSV, Excel ou XML.');
-        arquivos = aceites;
-        escrever('eu', escHtml(aceites.map(f => f.name).join('\n')));
+        // Qualquer formato segue: quem o entende é o agente.
+        arquivos = [...lista];
+        const peso = arquivos.reduce((s, f) => s + f.size, 0);
+        if (peso > 15 * 1024 * 1024) { arquivos = []; return falha('São mais de 15 MB. Envie menos arquivos de cada vez.'); }
+        escrever('eu', escHtml(arquivos.map(f => f.name).join('\n')));
         let contas = [];
         try {
             const r = await fetch('/api/cad_contas');
@@ -136,19 +138,21 @@
         return [...nomes.map(n => [n, escolher(n, n)]), ['Outra ou não sei', escolher('', 'Outra ou não sei')]];
     }
 
-    function importar(nome) {
+    function importar(nome, reler = null) {
         conta = nome;
-        const envio = new FormData();
+        const envio = new FormData(), enviados = arquivos;
         arquivos.forEach(f => envio.append('files[]', f));
         envio.append('conta_bancaria', nome);
-        return trabalhar('A ler, converter e categorizar...', async pronto => {
+        if (reler) envio.append('reler', '1');
+        return trabalhar('O agente está a ler o formato. Pode demorar até um minuto e meio...', async pronto => {
             const r = await fetch('/upload', { method: 'POST', body: envio });
             const dados = await r.json().catch(() => ({}));
             arquivos = [];
             if (!r.ok || !(dados.transactions || []).length) {
                 pronto();
                 return falha(r.status === 401 ? 'A sua sessão terminou. Entre de novo no MyFinance.'
-                    : 'Não consegui ler lançamentos neste arquivo. Se for um PDF digitalizado, tente o CSV ou Excel do banco.');
+                    : r.status === 413 ? 'O arquivo é grande demais. O limite é 16 MB.'
+                    : dados.error || 'O servidor não respondeu a tempo. Tente de novo.', acoesDoExtrato());
             }
             const novas = dados.transactions;
             novas.forEach(t => {
@@ -158,6 +162,9 @@
                 t.periodo = /^\d{4}-\d{2}/.test(t.data || '') ? t.data.slice(0, 7) : new Date().toISOString().slice(0, 7);
             });
             guardarEdicoesDaRevisao();
+            // Uma nova leitura do mesmo arquivo substitui a anterior.
+            if (reler) parsedTransactions = parsedTransactions.filter(t => !reler.has(t.id));
+            ultimoEnvio = { arquivos: enviados, conta: nome, ids: new Set(novas.map(t => t.id)) };
             const juntou = porGravar().length;
             // Vários extratos na mesma conversa juntam-se até gravar.
             parsedTransactions = [...porGravar(), ...novas];
@@ -166,7 +173,7 @@
             await marcarJaGravados(novas);
             atualizarTabela();
             pronto();
-            resumir(novas, juntou);
+            resumir(novas, juntou, dados);
             if (pedidoPendente) {
                 const texto = pedidoPendente;
                 pedidoPendente = '';
@@ -176,7 +183,21 @@
         });
     }
 
-    function resumir(novas, juntou) {
+    function lerDeNovo() {
+        const { arquivos: mesmos, conta: nome, ids } = ultimoEnvio;
+        escrever('eu', 'Ler de novo');
+        arquivos = mesmos;
+        return importar(nome, ids);
+    }
+
+    function resumir(novas, juntou, dados = {}) {
+        const leituras = dados.leituras || [], falhas = dados.falhas || [];
+        const avisos = [
+            ...leituras.flatMap(l => l.avisos.map(a => leituras.length > 1 ? `${l.arquivo}: ${a}` : a)),
+            ...falhas.map(f => `${f.arquivo} ficou por ler. ${f.motivo}`)];
+        const como = { agente: 'O agente aprendeu este formato.', 'formato conhecido': 'Já conhecia este formato.',
+            imagem: 'O agente leu a imagem.' };
+        const origem = [...new Set(leituras.map(l => como[l.como]).filter(Boolean))].join(' ');
         const vivas = novas.filter(t => !t.alreadySaved);
         const moedas = {};
         vivas.forEach(t => { const m = t.moeda || '?'; moedas[m] = (moedas[m] || 0) + 1; });
@@ -195,12 +216,14 @@
         ].filter(Boolean);
         const atencao = [...sugestoes, ...nenhuma];
         const detalhe = Object.keys(moedas).filter(m => m !== '?').map(m => Object.keys(moedas).length > 1 ? `${moedas[m]} em ${m}` : `em ${m}`).join(', ');
-        escrever('sid', `<p>Li ${lancamentos(novas.length)}${detalhe ? `, ${detalhe}` : ''}.${periodos.length ? ` Período: ${periodos.slice(0, 4).join(', ')}${periodos.length > 4 ? '...' : ''}.` : ''}</p>
+        escrever('sid', `<p>Li ${lancamentos(novas.length)}${detalhe ? `, ${detalhe}` : ''}.${periodos.length ? ` Período: ${periodos.slice(0, 4).join(', ')}${periodos.length > 4 ? '...' : ''}.` : ''} ${origem}</p>
+            ${avisos.length ? `<div class="sid-avisos"><p>Atenção</p><ul>${avisos.map(a => `<li>${escHtml(a)}</li>`).join('')}</ul></div>` : ''}
             <ul>${itens.map(i => `<li>${escHtml(i)}</li>`).join('')}</ul>
             ${atencao.length ? tabela(atencao.slice(0, 5), true) : ''}
             ${atencao.length > 5 ? `<p>E mais ${atencao.length - 5} na tabela.</p>` : ''}
-            ${juntou ? `<p>Juntei-os aos ${juntou} que ainda não gravou.</p>` : ''}
-            <p>${escHtml(faltaFazer())}${atencao.length && vivas.every(t => t.moeda) ? ' Pode dizer-me, por exemplo: “Uber é Transporte”.' : ''}</p>`, acoesDoExtrato());
+            ${juntou ? `<p>Com o que já tinha por gravar, são ${lancamentos(porGravar().length)}.</p>` : ''}
+            <p>${escHtml(faltaFazer())}${atencao.length && vivas.every(t => t.moeda) ? ' Pode dizer-me, por exemplo: “Uber é Transporte”.' : ''}</p>`,
+            [...acoesDoExtrato(), ultimoEnvio && ['Ler de novo', lerDeNovo]]);
     }
 
     async function definirMoedaNoChat(moeda) {
@@ -379,7 +402,7 @@
         const linhas = porGravar();
         if (!linhas.length) return dizer('Não há nenhum extrato por gravar. Anexe um para começar.');
         return trabalhar('A gravar...', async pronto => {
-            const r = await pedir('/api/sid/gravar', { lancamentos: linhas, confirmado: true });
+            const r = await pedir('/api/sid/gravar', { lancamentos: linhas, confirmado: true, ...relogio() });
             pronto();
             if (r.error) return falha(r.error, acoesDoExtrato());
             if (r.gravados === undefined) return dizer(r.resposta, acoesDoExtrato());
@@ -415,13 +438,38 @@
         if (innerWidth <= 600) fechar();
     }
 
+    // ── Recomeçar ────────────────────────────────────────────────────────────
+    function limparConversa() {
+        if (ocupada) return;
+        const n = porGravar().length;
+        if (!n) return recomecar();
+        dizer(`Tem ${lancamentos(n)} do extrato por gravar. Limpo a conversa e descarto ${n === 1 ? 'esse lançamento' : 'esses lançamentos'}?`, [
+            ['Limpar e descartar', recomecar, true],
+            ['Cancelar', () => dizer('Ficou tudo como estava.', acoesDoExtrato())]]);
+    }
+
+    // O que já foi gravado no MyFinance não é tocado.
+    function recomecar() {
+        if (porGravar().length) {
+            if (tableBody.children.length) resetToUpload();
+            parsedTransactions = [];
+            reviewMedicaoId = null;
+        }
+        arquivos = [];
+        pedidoPendente = conta = campo.value = campo.style.height = '';
+        desfazer = ultimoEnvio = null;
+        perguntou = false;
+        conversa.replaceChildren();
+        abrir();
+    }
+
     // ── Abrir, fechar e escrever ─────────────────────────────────────────────
     function abrir() {
         painel.classList.add('aberto');
         botao.setAttribute('aria-expanded', 'true');
         if (!conversa.children.length) {
             const linhas = porGravar().length;
-            escrever('sid', `<p>Olá, sou a SID.</p><p>Anexe um extrato: eu leio, converto para o formato do MyFinance e categorizo com base no seu histórico.</p>
+            escrever('sid', `<p>Olá, sou a SID.</p><p>Anexe um extrato em qualquer formato, até foto: eu leio, converto para o formato do MyFinance e categorizo com base no seu histórico.</p>
                 <p>Também respondo sobre todo o MyFinance, corrijo e lanço. Por exemplo: “quanto gastei este mês por categoria?”, “quanto tenho investido?”, “tudo que for Uber é Transporte” ou “gastei 25 euros no almoço hoje”.</p>
                 ${linhas ? `<p>Tem ${lancamentos(linhas)} em revisão por gravar.</p>` : ''}`,
                 [['Anexar extrato', () => ficheiro.click(), true], ...acoesDoExtrato()]);
@@ -455,6 +503,7 @@
 
     botao.onclick = abrir;
     $('sidFechar').onclick = fechar;
+    $('sidLimpar').onclick = limparConversa;
     anexar.onclick = () => ficheiro.click();
     enviar.onclick = submeter;
     ficheiro.onchange = () => {

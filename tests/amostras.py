@@ -140,12 +140,61 @@ AMOSTRAS = {
     'pdf com extensão errada': ('a.csv', _pdf(['Extrato EUR', *[f'{a}  {b}  {c}' for a, b, c in _LINHAS]])),
 }
 
-# Não se conseguem ler: cada um tem de dizer o motivo certo.
+# Não se conseguem abrir: cada um tem de dizer o motivo certo.
 ILEGIVEIS = {
-    'foto': ('a.jpg', b'\xff\xd8\xff\xe0' + b'0' * 200, 'arquivo_imagem'),
-    'pdf digitalizado': ('a.pdf', _pdf([]), 'arquivo_imagem'),
+    'foto estragada': ('a.jpg', b'\xff\xd8\xff\xe0' + b'0' * 200, 'arquivo_imagem'),
     'pdf com senha': ('a.pdf', _pdf(['x'], senha=True), 'arquivo_com_senha'),
     'vazio': ('a.csv', b'', 'arquivo_vazio'),
     'binário qualquer': ('a.bin', bytes(range(256)) * 8, 'formato_nao_suportado'),
-    'texto sem lançamentos': ('a.txt', 'Olá, isto é uma carta.\nSem lançamentos.\n'.encode(), 'sem_lancamentos'),
 }
+DIGITALIZADO = _pdf([])
+
+# A forma do .xls (Excel em XML) que falhou em produção em 2026-12-30, com dados inventados.
+_CELULAS = [[('Conta:', 'String'), ('000', 'String')], [('Moeda:', 'String'), ('EUR', 'String')], [('Contabilístico:', 'String'), ('2462.60', 'Number')], [], [],
+            [(x, 'String') for x in ('Data Operação', 'Data Valor', 'Tipo', 'Descrição', 'Débito', 'Crédito', 'Saldo Controlo', 'Cód. Aplicação Emissora')],
+            *[[(d, 'DateTime'), (d, 'DateTime'), (t, 'String'), (m, 'String'), (deb, 'Number' if deb != '-' else 'String'), (cre, 'Number' if cre != '-' else 'String'),
+               (s, 'Number'), ('C01', 'String')] for d, t, m, deb, cre, s in [
+                ('2026-11-10', 'TRF', 'TRANSF RECEBIDA', '-', '1500', '2462.60'), ('2026-11-05', 'DEB', 'UBER TRIP', '12', '-', '962.60'),
+                ('2026-11-03', 'DEB', 'COMPRA CONTINENTE', '25.4', '-', '974.60')]]]
+AMOSTRAS['xls que é Excel em XML'] = ('a.xls', ('\ufeff<?xml version="1.0" encoding="utf-8"?><Workbook xmlns="urn:schemas-microsoft-com:office:spreadsheet" '
+    'xmlns:ss="urn:schemas-microsoft-com:office:spreadsheet"><Worksheet ss:Name="F"><Table>' + ''.join('<Row>' + ''.join(
+        f'<Cell><Data ss:Type="{t}">{v}</Data></Cell>' for v, t in linha) + '</Row>' for linha in _CELULAS) + '</Table></Worksheet></Workbook>').encode())
+
+
+def foto():
+    from PIL import Image
+    saida = io.BytesIO()
+    Image.new('RGB', (900, 1200), 'white').save(saida, 'PNG')
+    return saida.getvalue()
+
+
+def agente_ideal(amostra):
+    """O que um bom agente responderia, vendo só a amostra mascarada."""
+    import re
+    _D = r'\d{1,2}[/.-]\d{2}[/.-]\d{4}|\d{4}[/-]\d{2}[/-]\d{2}|\d{1,2} de \w+ de \d{4}|\w{3} \d{1,2}, \d{4}|\d{1,2} [A-Z]{3}(?: \d{4})?'
+    _V = r'-?\d[\d.,]*[.,]\d{2}(?: [DC])?'
+    comuns = {'ordem_data': 'dma', 'decimal': ',', 'positivo': 'entrada', 'ignorar': ['saldo', 'total']}
+    for f in amostra:
+        if f['tipo'] == 'tabela':
+            nomes = {'data': r'data|date|dtposted|\bdt\b', 'descricao': r'descri|hist[oó]r|memo|payee|ustrd', 'debito': r'd[eé]bito$', 'credito': r'cr[eé]dito$',
+                     'valor': r'valor$|montante|amount|trnamt|\bamt$', 'saldo': r'saldo', 'tipo': r'^d/c$|^type$|cdt dbt ind', 'moeda': r'^currency$|ccy'}
+            for n, cels in f['linhas']:
+                achadas = {}
+                for k, p in nomes.items():
+                    achadas[k] = next((c for c, t in enumerate(cels) if re.search(p, t, re.I) and not (k == 'valor' and re.search('data', t, re.I))), None)
+                if achadas['data'] is not None and achadas['descricao'] is not None and (achadas['valor'] or achadas['debito']) is not None:
+                    return {'folha': f['folha'], 'cabecalho': n, 'primeira': n + 1, 'colunas': {**achadas, 'descricao': [achadas['descricao']]}, **comuns}
+            for n, cels in f['linhas']:
+                if re.fullmatch(_D, cels[0]) and len(cels) >= 3:
+                    return {'folha': f['folha'], 'cabecalho': None, 'primeira': n, 'colunas': {'data': 0, 'descricao': [1], 'valor': 2}, **comuns}
+        else:
+            textos = [t for _, t in f['linhas']]
+            cab = next((n for n, t in f['linhas'] if 'Débito' in t and 'Crédito' in t), None)
+            for linha, linha_data in [
+                    (rf'^(?P<data>{_D})\s+(?P<descricao>.+?)\s+(?P<valor>{_V})\s+(?P<saldo>{_V})$', None),
+                    (rf'^(?P<data>{_D})\s+(?P<descricao>.+?)\s+(?P<valor>{_V})$', None),
+                    (rf'^(?P<descricao>.+?)\s+(?P<valor>{_V})$', rf'^(?P<data>{_D})$')]:
+                if sum(bool(re.search(linha, t)) for t in textos) >= 3:
+                    return {'folha': f['folha'], 'cabecalho': cab, 'primeira': 0 if cab is None else cab + 1, 'linha': linha, 'linha_data': linha_data,
+                            'titulos': {} if cab is None else {'debito': 'Débito', 'credito': 'Crédito'}, **comuns}
+    return {}
