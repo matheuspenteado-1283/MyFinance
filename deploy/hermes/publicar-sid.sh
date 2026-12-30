@@ -103,8 +103,19 @@ for _ in $(seq 15); do
     [ "$recusa" = 401 ] && break
     sleep 3
 done
-com_chave=$(printf 'header = "Authorization: Bearer %s"\n' "$(eval "$LER_CHAVE" | tr -d "\"'")" |
-    pedir -K - -d '{"model":"hermes-agent","messages":[{"role":"user","content":"Responda só com a palavra: pronto"}]}')
+com_a_chave() {
+    printf 'header = "Authorization: Bearer %s"\n' "$(eval "$LER_CHAVE" | tr -d "\"'")" |
+        curl -s -m 100 -w '\n%{http_code}' -H 'Content-Type: application/json' -K - "$URL" \
+            -d '{"model":"hermes-agent","messages":[{"role":"user","content":"Responda só com a palavra: pronto"}]}' || true
+}
+# 503 é "tente de novo": acontece enquanto o Hermes ainda arranca.
+for i in $(seq 20); do
+    resposta=$(com_a_chave)
+    com_chave=${resposta##*$'\n'}
+    [ "$com_chave" = 503 ] || break
+    [ "$i" = 1 ] && echo "O Hermes ainda está a arrancar. Espero até 2 minutos."
+    sleep 6
+done
 # O perfil default tem terminal: este caminho não pode chegar ao Hermes.
 outro=$(curl -s -m 20 -H 'Content-Type: application/json' -d '{}' "https://$ENDERECO/p/default/v1/chat/completions" || true)
 case $outro in *API_SERVER_KEY*) fechado=NAO ;; *) fechado=sim ;; esac
@@ -113,7 +124,7 @@ echo "Com a chave: $com_chave   Sem a chave: $recusa   Outros perfis fechados: $
 passo "Resumo: pode colar no chat, não tem segredos"
 echo "endereço=$ENDERECO rede=$REDE com_chave=$com_chave sem_chave=$recusa outros_fechados=$fechado"
 if [ "$com_chave" != 200 ] || [ "$recusa" != 401 ] || [ "$fechado" != sim ]; then
-    docker logs --tail 5 "$PONTE" 2>&1 | cut -c1-200
+    [ "$com_chave" = 200 ] || echo "resposta: $(echo "${resposta%$'\n'*}" | tr '\n' ' ' | cut -c1-300)"
     exit 1
 fi
 
