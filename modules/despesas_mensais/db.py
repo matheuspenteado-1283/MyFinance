@@ -66,6 +66,7 @@ def init_tables():
             criado_em TEXT DEFAULT CURRENT_TIMESTAMP
         )
     ''')
+    c.execute('ALTER TABLE despesas_anuais ADD COLUMN IF NOT EXISTS moeda TEXT')
     conn.commit()
     conn.close()
 
@@ -253,41 +254,58 @@ def clear_despesas_mensais(user_email, mes=None):
     conn.close()
 
 
+def _usr_num(coluna):
+    """usr1/usr2 são TEXT e podem trazer '', 'nan' ou vírgula decimal: vale 0 o que não for número."""
+    txt = f'TRIM({coluna}::text)'
+    return (f"CASE WHEN {txt} ~ '^-?[0-9]+([.,][0-9]+)?([eE][+-]?[0-9]+)?$' "
+            f"THEN REPLACE({txt}, ',', '.')::numeric ELSE 0 END")
+
+
 def consolidar_despesas_anuais(user_email, ano):
+    """Grava os totais do ano por categoria e moeda. Moedas diferentes nunca são somadas."""
+    u1, u2 = _usr_num('usr1'), _usr_num('usr2')
     conn = get_connection()
-    rows = conn.execute('''
-        SELECT categoria_final, SUM(usr1) as total_usr1, SUM(usr2) as total_usr2,
-               SUM(usr1)+SUM(usr2) as total_geral
+    rows = conn.execute(f'''
+        SELECT categoria_final, UPPER(TRIM(moeda)) AS moeda,
+               SUM({u1}) AS total_usr1, SUM({u2}) AS total_usr2,
+               SUM({u1}) + SUM({u2}) AS total_geral
         FROM despesas_mensais
         WHERE user_email=%s AND substr(mes_referencia,1,4)=%s
-        GROUP BY categoria_final
+        GROUP BY categoria_final, UPPER(TRIM(moeda))
     ''', (user_email, str(ano))).fetchall()
     conn.execute('DELETE FROM despesas_anuais WHERE user_email=%s AND ano=%s', (user_email, ano))
     for r in rows:
         conn.execute('''
-            INSERT INTO despesas_anuais (user_email, ano, categoria_final, total_usr1, total_usr2, total_geral)
-            VALUES (%s,%s,%s,%s,%s,%s)
-        ''', (user_email, ano, r['categoria_final'], r['total_usr1'], r['total_usr2'], r['total_geral']))
+            INSERT INTO despesas_anuais (user_email, ano, categoria_final, moeda, total_usr1, total_usr2, total_geral)
+            VALUES (%s,%s,%s,%s,%s,%s,%s)
+        ''', (user_email, ano, r['categoria_final'], r['moeda'],
+              r['total_usr1'], r['total_usr2'], r['total_geral']))
     conn.commit()
     conn.close()
     return len(rows)
 
 
 def get_consolidacao_tipo_despesa(user_email, mes_referencia):
+    u1, u2 = _usr_num('dm.usr1'), _usr_num('dm.usr2')
     conn = get_connection()
-    rows = conn.execute('''
+    # Uma linha por categoria do próprio usuário: sem isto, a mesma categoria registada
+    # por outro usuário (ou repetida) multiplicava os totais.
+    rows = conn.execute(f'''
         SELECT
             COALESCE(cd.tipo_despesa, 'Sem Tipo') as tipo_despesa,
             dm.moeda,
-            SUM(dm.usr1) as total_usr1,
-            SUM(dm.usr2) as total_usr2,
-            SUM(dm.usr1) + SUM(dm.usr2) as total_geral
+            SUM({u1})::float8 as total_usr1,
+            SUM({u2})::float8 as total_usr2,
+            (SUM({u1}) + SUM({u2}))::float8 as total_geral
         FROM despesas_mensais dm
-        LEFT JOIN cad_despesas cd ON cd.despesa = dm.categoria_final
+        LEFT JOIN (
+            SELECT despesa, MIN(NULLIF(TRIM(tipo_despesa), '')) AS tipo_despesa
+            FROM cad_despesas WHERE user_email = %s GROUP BY despesa
+        ) cd ON cd.despesa = dm.categoria_final
         WHERE dm.user_email = %s AND dm.mes_referencia = %s AND dm.receita = 0
-        GROUP BY cd.tipo_despesa, dm.moeda
-        ORDER BY cd.tipo_despesa, dm.moeda
-    ''', (user_email, mes_referencia)).fetchall()
+        GROUP BY 1, dm.moeda
+        ORDER BY 1, dm.moeda
+    ''', (user_email, user_email, mes_referencia)).fetchall()
     conn.close()
     return [_clean(dict(row)) for row in rows]
 

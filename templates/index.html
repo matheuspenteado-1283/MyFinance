@@ -6988,8 +6988,8 @@
                 });
                 
                 let html = '';
-                let totalBrl = 0;
-                let totalEur = 0;
+                const totais = {};
+                const simbolo = m => m === 'EUR' ? '€' : (m === 'BRL' ? 'R$' : m);
                 const sortedKeys = Object.keys(sumMap).sort((a,b) => {
                     if(sumMap[a].tipo === 'Sem Tipo') return 1;
                     if(sumMap[b].tipo === 'Sem Tipo') return -1;
@@ -6998,9 +6998,8 @@
                 
                 sortedKeys.forEach(key => {
                     const s = sumMap[key];
-                    if (s.moeda === 'EUR') totalEur += s.total;
-                    else totalBrl += s.total;
-                    const moedaSimbolo = s.moeda === 'EUR' ? '€' : 'R$';
+                    totais[s.moeda] = (totais[s.moeda] || 0) + s.total;
+                    const moedaSimbolo = simbolo(s.moeda);
                     html += `<tr style="border-bottom:1px solid #334155;">
                         <td style="padding:10px;">${s.tipo} <span style="color:#94a3b8; font-size:0.85em;">(${s.moeda})</span></td>
                         <td style="padding:10px; text-align:right;">${moedaSimbolo} ${formatCurrency(s.usr1)}</td>
@@ -7014,7 +7013,8 @@
                 }
                 
                 document.getElementById('dmConsolidacaoBody').innerHTML = html;
-                document.getElementById('dmConsolidacaoTotal').innerHTML = `Total BRL: R$ ${formatCurrency(totalBrl)} &nbsp;|&nbsp; Total EUR: € ${formatCurrency(totalEur)}`;
+                document.getElementById('dmConsolidacaoTotal').innerHTML = Object.keys(totais).sort()
+                    .map(m => `Total ${m}: ${simbolo(m)} ${formatCurrency(totais[m])}`).join(' &nbsp;|&nbsp; ');
                 document.getElementById('dmConsolidacaoModal').style.display = 'block';
             } catch(e) {
                 console.error('Erro ao carregar consolidação:', e);

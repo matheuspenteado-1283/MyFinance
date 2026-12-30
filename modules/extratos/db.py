@@ -254,20 +254,24 @@ def salvar_linhas_staging(importacao_id: int, linhas: list):
     conn.close()
 
 
-def confirmar_importacao(importacao_id: int):
+def confirmar_importacao(importacao_id: int, user_email: str):
+    """Confirma a importação do próprio usuário. Devolve a linha, ou None se não for dele."""
     conn = get_connection()
-    c = conn.cursor()
-    c.execute('UPDATE extrato_importacoes '
-              "SET status = 'confirmada', confirmada_em = NOW() WHERE id = %s",
-              (importacao_id,))
+    row = conn.execute(
+        "UPDATE extrato_importacoes SET status = 'confirmada', confirmada_em = NOW() "
+        'WHERE id = %s AND user_email = %s RETURNING id, receita_id',
+        (importacao_id, user_email)).fetchone()
     conn.commit()
     conn.close()
+    return dict(row) if row else None
 
 
-def descartar_importacao(importacao_id: int):
+def descartar_importacao(importacao_id: int, user_email: str) -> bool:
     conn = get_connection()
-    c = conn.cursor()
-    c.execute("UPDATE extrato_importacoes SET status = 'descartada' WHERE id = %s",
-              (importacao_id,))
+    row = conn.execute(
+        "UPDATE extrato_importacoes SET status = 'descartada' "
+        'WHERE id = %s AND user_email = %s RETURNING id',
+        (importacao_id, user_email)).fetchone()
     conn.commit()
     conn.close()
+    return row is not None

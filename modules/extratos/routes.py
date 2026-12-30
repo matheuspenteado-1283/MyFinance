@@ -300,22 +300,17 @@ def _receita_resumo(receita):
 @bp.route('/extratos/importacoes/<int:importacao_id>/confirmar', methods=['POST'])
 @login_required
 def confirmar(importacao_id):
-    from .db import get_connection
-    conn = get_connection()
-    c = conn.cursor()
-    c.execute('SELECT receita_id FROM extrato_importacoes WHERE id = %s',
-              (importacao_id,))
-    row = c.fetchone()
-    conn.close()
-
-    confirmar_importacao(importacao_id)
-    if row and row['receita_id']:
-        promover_receita(row['receita_id'])
+    importacao = confirmar_importacao(importacao_id, session['user_email'])
+    if importacao is None:
+        return jsonify({'error': 'Importação não encontrada'}), 404
+    if importacao['receita_id']:
+        promover_receita(importacao['receita_id'])
     return jsonify({'status': 'ok'})
 
 
 @bp.route('/extratos/importacoes/<int:importacao_id>/descartar', methods=['POST'])
 @login_required
 def descartar(importacao_id):
-    descartar_importacao(importacao_id)
+    if not descartar_importacao(importacao_id, session['user_email']):
+        return jsonify({'error': 'Importação não encontrada'}), 404
     return jsonify({'status': 'ok'})
