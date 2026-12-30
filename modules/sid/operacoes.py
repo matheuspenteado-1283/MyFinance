@@ -4,6 +4,7 @@ Um pedido do usuário vira uma operação: {acao, filtro, mudar}. Tanto faz se v
 ou de um botão: passa sempre por `validar`, que só deixa seguir categorias e contas do próprio
 usuário. Os lançamentos estão no formato do leitor de extratos.
 """
+import datetime
 import re
 import time
 
@@ -12,7 +13,9 @@ from modules.extratos.categorizer import NAO_CATEGORIZADO
 from modules.extratos.categorizer import _normalizar as normalizar_texto
 from modules.extratos.moeda import normalizar as normalizar_moeda
 
-ACOES = {'alterar', 'excluir', 'confirmar_sugestoes', 'gravar', 'desfazer', 'conversa'}
+ACOES = {'consultar', 'lancar', 'alterar', 'excluir', 'confirmar_sugestoes', 'gravar', 'desfazer', 'conversa'}
+MEDIDAS = ('lista', 'total', 'quantidade', 'maiores')
+AGRUPAR = ('categoria', 'mes', 'conta', 'moeda')
 _MES = re.compile(r'^\d{4}-(0[1-9]|1[0-2])$')
 # Abaixo dos 120 s do servidor. O que ficar sem cotação recalcula-se em Despesas Mensais.
 _LIMITE_COTACOES = 60
@@ -42,10 +45,16 @@ def validar(op, ctx):
         return {'acao': acao, 'resposta': str(op.get('resposta') or '')[:1500]}
     if acao in ('gravar', 'desfazer'):
         return {'acao': acao}
+    if acao == 'lancar':
+        return {'acao': acao, 'lancamento': _validar_lancamento(op.get('lancamento'), ctx)}
 
     filtro = _validar_filtro(op.get('filtro') or {}, ctx)
     if acao == 'confirmar_sugestoes':
         return {'acao': acao, 'filtro': filtro or {'todos': True}}
+    if acao == 'consultar':
+        return {'acao': acao, 'filtro': filtro or {'todos': True},
+                'medida': op.get('medida') if op.get('medida') in MEDIDAS else 'lista',
+                'por': op.get('por') if op.get('por') in AGRUPAR else None}
     if not filtro:
         raise OperacaoInvalida('De quais lançamentos? Diga, por exemplo, “tudo que for Uber” ou “todos”.')
     if acao == 'excluir':
@@ -54,6 +63,36 @@ def validar(op, ctx):
     if not mudar:
         raise OperacaoInvalida('O que devo mudar: categoria, moeda, conta, período, divisão ou comentário?')
     return {'acao': acao, 'filtro': filtro, 'mudar': mudar}
+
+
+def _validar_lancamento(n, ctx):
+    if not isinstance(n, dict):
+        raise OperacaoInvalida('Não percebi o lançamento.')
+    r = {'descricao': ' '.join(str(n.get('descricao') or '').split())[:200], 'receita': n.get('receita') is True}
+    if n.get('valor') is None:
+        raise OperacaoInvalida('Qual é o valor? Escreva, por exemplo, “lança 25 euros de almoço”.')
+    r['valor'] = round(_numero(n['valor']), 2)
+    if not 0 < r['valor'] < 1e9:
+        raise OperacaoInvalida('O valor tem de ser maior que zero.')
+    if not r['descricao']:
+        raise OperacaoInvalida('Qual é a descrição? Escreva, por exemplo, “lança 25 euros de almoço”.')
+    for campo, ler in (('moeda', _moeda), ('data', _dia), ('mes', _periodo)):
+        if n.get(campo):
+            r[campo] = ler(n[campo])
+    if n.get('categoria'):
+        r['categoria'] = _categoria(n['categoria'], ctx)
+    if n.get('conta'):
+        r['conta'] = _conta(n['conta'], ctx)
+    if isinstance(n.get('comentario'), str) and n['comentario'].strip():
+        r['comentario'] = ' '.join(n['comentario'].split())[:500]
+    return r
+
+
+def _dia(valor):
+    try:
+        return datetime.datetime.strptime(str(valor), '%Y-%m-%d').date().isoformat()
+    except ValueError:
+        raise OperacaoInvalida('Não percebi a data. Escreva, por exemplo, 05/12/2026.') from None
 
 
 def _categoria(nome, ctx):
@@ -102,6 +141,13 @@ def _validar_filtro(f, ctx):
         r['moeda'] = _moeda(f['moeda'])
     if f.get('mes'):
         r['mes'] = _periodo(f['mes'])
+    if f.get('ano'):
+        if not re.fullmatch(r'20\d\d', str(f['ano'])):
+            raise OperacaoInvalida('Não percebi o ano.')
+        r['ano'] = str(f['ano'])
+    for campo in ('de', 'ate', 'gravado_de', 'gravado_ate'):
+        if f.get(campo):
+            r[campo] = _dia(f[campo])
     if f.get('tipo') in ('receita', 'despesa'):
         r['tipo'] = f['tipo']
     for campo in ('valor_min', 'valor_max'):
@@ -151,7 +197,7 @@ def filtrar(linhas, filtro):
     texto = filtro.get('texto')
     if not texto:
         return escolhidas
-    descricoes = [(t, normalizar_texto(t.get('descricao'))) for t in escolhidas]
+    descricoes = [(t, normalizar_texto(t.get('busca') or t.get('descricao'))) for t in escolhidas]
     inteiras = [t for t, d in descricoes if _contem(texto, d)]
     if inteiras:
         return inteiras
@@ -170,11 +216,19 @@ def _passa(t, f):
         or ('moeda' in f and t.get('moeda') != f['moeda'])
         or (f.get('sem_moeda') and t.get('moeda'))
         or ('mes' in f and t.get('periodo') != f['mes'])
+        or ('ano' in f and str(t.get('periodo') or '')[:4] != f['ano'])
+        or _fora(t.get('data'), f.get('de'), f.get('ate'))
+        or _fora(t.get('gravado'), f.get('gravado_de'), f.get('gravado_ate'))
         or ('tipo' in f and bool(t.get('receita')) != (f['tipo'] == 'receita'))
         or (f.get('entradas') and t.get('is_debit') is not False)
         or ('valor_min' in f and valor < f['valor_min'])
         or ('valor_max' in f and valor > f['valor_max'])
     )
+
+
+def _fora(dia, de, ate):
+    dia = str(dia or '')[:10]
+    return bool(de and dia < de) or bool(ate and (not dia or dia > ate))
 
 
 # ── Alteração ────────────────────────────────────────────────────────────────
@@ -239,6 +293,16 @@ def mes_br(ym):
     return f'{ym[5:]}/{ym[:4]}'
 
 
+def dia_br(d):
+    return f'{d[8:]}/{d[5:7]}/{d[:4]}'
+
+
+def _entre(de, ate):
+    if de and ate:
+        return f'de {dia_br(de)}' if de == ate else f'entre {dia_br(de)} e {dia_br(ate)}'
+    return f'desde {dia_br(de)}' if de else f'até {dia_br(ate)}'
+
+
 def descrever_filtro(f):
     p = []
     if f.get('texto'):
@@ -255,6 +319,12 @@ def descrever_filtro(f):
         p.append('sem moeda')
     if f.get('mes'):
         p.append(f'de {mes_br(f["mes"])}')
+    if f.get('ano'):
+        p.append(f'de {f["ano"]}')
+    if f.get('de') or f.get('ate'):
+        p.append(f'com data {_entre(f.get("de"), f.get("ate"))}')
+    if f.get('gravado_de') or f.get('gravado_ate'):
+        p.append('com gravação ' + re.sub('^de ', 'em ', _entre(f.get('gravado_de'), f.get('gravado_ate'))))
     if f.get('tipo'):
         p.append(f'do tipo {f["tipo"]}')
     if f.get('entradas'):

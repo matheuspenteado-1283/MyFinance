@@ -1,7 +1,7 @@
 """Ligação ao agente Hermes na VPS (API compatível com OpenAI).
 
-O Hermes só traduz a frase do usuário numa operação. Quem escolhe os lançamentos, altera e grava é o
-MyFinance. Sai do app a frase, sem e-mails, IBAN, números longos ou nomes registados, e a lista de
+O Hermes só traduz a frase do usuário numa operação. Quem consulta, escolhe os lançamentos, altera e
+grava é o MyFinance. Sai do app a frase, sem e-mails, IBAN, números longos ou nomes registados, e a lista de
 categorias. Nunca saem lançamentos, valores do extrato, contas ou o usuário.
 
 Ambiente: HERMES_URL, HERMES_API_KEY e, se for preciso, HERMES_MODEL.
@@ -10,24 +10,37 @@ import json
 import logging
 import os
 import re
+import time
 
 import requests
 
 logger = logging.getLogger(__name__)
 
 _TIMEOUT = 45
-_INSTRUCOES = '''Você é a SID, a agente do MyFinance que corrige lançamentos financeiros em massa.
-Traduza o pedido do usuário numa única operação e responda só com JSON, sem texto à volta:
-{"acao": "alterar" | "excluir" | "confirmar_sugestoes" | "gravar" | "desfazer" | "conversa",
- "filtro": {"texto": "parte da descrição", "categoria": "", "moeda": "BRL", "mes": "AAAA-MM",
+_INSTRUCOES = '''Você é a SID, a agente do MyFinance que consulta, corrige e lança despesas e receitas.
+Você não executa nada nem precisa dos dados: traduz o pedido numa única operação, e o MyFinance consulta o banco,
+executa e responde ao usuário. Responda sempre e só com JSON, sem texto à volta, mesmo quando for uma pergunta:
+{"acao": "consultar" | "lancar" | "alterar" | "excluir" | "confirmar_sugestoes" | "gravar" | "desfazer" | "conversa",
+ "filtro": {"texto": "parte da descrição", "categoria": "", "moeda": "BRL", "mes": "AAAA-MM", "ano": "AAAA",
+            "de": "AAAA-MM-DD", "ate": "AAAA-MM-DD", "gravado_de": "AAAA-MM-DD", "gravado_ate": "AAAA-MM-DD",
             "tipo": "receita" | "despesa", "valor_min": 0, "valor_max": 0,
             "sem_categoria": true, "sem_moeda": true, "entradas": true, "todos": true},
  "mudar": {"categoria": "", "moeda": "EUR", "mes": "AAAA-MM", "receita": true, "divisao": 50,
            "comentario": "texto a escrever nos comentários"},
+ "medida": "lista" | "total" | "quantidade" | "maiores", "por": "categoria" | "mes" | "conta" | "moeda",
+ "lancamento": {"descricao": "", "valor": 25.5, "moeda": "EUR", "data": "AAAA-MM-DD", "categoria": "",
+                "receita": false, "comentario": ""},
  "resposta": "só na acao conversa"}
+Exemplos: "quanto foi o supermercado em novembro?" →
+{"acao": "consultar", "filtro": {"texto": "supermercado", "mes": "2026-11", "tipo": "despesa"}, "medida": "total"}
+"anota aí que o táxi ficou em 12 euros" →
+{"acao": "lancar", "lancamento": {"descricao": "Táxi", "valor": 12, "moeda": "EUR"}}
+Hoje é %s. "medida" e "por" são só de consultar e "lancamento" só de lancar. "de" e "ate" são a data da despesa;
+"gravado_de" e "gravado_ate", o dia em que entrou no app. Em lancar, indique a moeda só se o pedido a disser.
 Inclua apenas os campos que o pedido menciona. "divisao" é a percentagem do primeiro pagador.
 Copie "comentario" letra por letra do pedido. "todos" serve quando o pedido vale para tudo.
-Descrição, data e valor não se alteram: se pedirem isso, use "conversa" e diga que se faz em Despesas Mensais.
+Descrição, data e valor de um lançamento não se alteram: use "conversa" e diga que se faz em Despesas Mensais.
+Criar categorias ou contas também não: use "conversa" e diga que se faz em Cadastros.
 Use somente categorias desta lista, escritas exatamente assim: %s.
 Se o pedido não disser quais lançamentos ou o que mudar, use a acao "conversa" e pergunte em português,
 numa frase curta. Você não vê os lançamentos: nunca invente valores nem afirme que alterou algo.'''
@@ -77,7 +90,20 @@ def _ler_operacao(texto):
     raise ValueError('sem operação')
 
 
-def pedir_operacao(mensagem, ctx):
+_SO_JSON = 'Responda ao pedido anterior só com o JSON da operação, sem mais nenhuma palavra.'
+
+
+def _perguntar(mensagens, limite):
+    r = requests.post(
+        os.environ['HERMES_URL'].rstrip('/') + '/v1/chat/completions',
+        headers={'Authorization': f'Bearer {os.environ["HERMES_API_KEY"]}'},
+        json={'model': os.getenv('HERMES_MODEL', 'hermes-agent'), 'stream': False, 'messages': mensagens},
+        timeout=max(limite - time.monotonic(), 1))
+    r.raise_for_status()
+    return str(r.json()['choices'][0]['message']['content'])
+
+
+def pedir_operacao(mensagem, ctx, hoje):
     """Operação proposta pelo agente, ainda por validar."""
     nomes = sorted({p for n in ctx['nomes'] for p in re.findall(r'\w{3,}', n)}, key=len, reverse=True)
     # Uma categoria com o nome de alguém segue com um rótulo neutro.
@@ -88,20 +114,23 @@ def pedir_operacao(mensagem, ctx):
         if rotulo != c:
             mensagem = re.sub(re.escape(c), rotulo, mensagem, flags=re.I)
     limpa = limpar(mensagem, nomes)
+    mensagens = [
+        {'role': 'system', 'content': _INSTRUCOES % (hoje.isoformat(), json.dumps(list(rotulos), ensure_ascii=False))},
+        {'role': 'user', 'content': limpa}]
+    limite = time.monotonic() + _TIMEOUT
     try:
-        r = requests.post(
-            os.environ['HERMES_URL'].rstrip('/') + '/v1/chat/completions',
-            headers={'Authorization': f'Bearer {os.environ["HERMES_API_KEY"]}'},
-            json={'model': os.getenv('HERMES_MODEL', 'hermes-agent'), 'stream': False, 'messages': [
-                {'role': 'system', 'content': _INSTRUCOES % json.dumps(list(rotulos), ensure_ascii=False)},
-                {'role': 'user', 'content': limpa}]},
-            timeout=_TIMEOUT)
-        r.raise_for_status()
-        op = _ler_operacao(r.json()['choices'][0]['message']['content'])
+        texto = _perguntar(mensagens, limite)
+        try:
+            op = _ler_operacao(texto)
+        except ValueError:
+            # Respondeu a conversar. Pede-se uma vez o formato certo, dentro do mesmo tempo.
+            logger.info('[sid] Hermes respondeu sem JSON: %.120r', texto)
+            mensagens += [{'role': 'assistant', 'content': texto[:1000]}, {'role': 'user', 'content': _SO_JSON}]
+            op = _ler_operacao(_perguntar(mensagens, limite))
     except Exception as e:
         logger.warning('[sid] Hermes sem resposta válida: %s, %s', type(e).__name__, _motivo(e))
         raise HermesIndisponivel(_motivo(e)) from e
-    for parte in ('filtro', 'mudar'):
+    for parte in ('filtro', 'mudar', 'lancamento'):
         if isinstance(op.get(parte), dict) and op[parte].get('categoria') in rotulos:
             op[parte]['categoria'] = rotulos[op[parte]['categoria']]
     comentario = isinstance(op.get('mudar'), dict) and op['mudar'].get('comentario')
@@ -109,4 +138,8 @@ def pedir_operacao(mensagem, ctx):
         # A frase saiu sem nomes ou números: o comentário voltaria incompleto ou inventado.
         return {'acao': 'conversa', 'resposta': 'Para não errar o comentário, escreva-o entre aspas, assim: '
                                                 'coloca "o seu texto" nos comentários.'}
+    if op.get('acao') == 'lancar' and limpa != ' '.join(mensagem.split()):
+        # O mesmo cuidado com a descrição de um lançamento novo.
+        return {'acao': 'conversa', 'resposta': 'Para não errar a descrição, escreva assim: '
+                                                'lança 25 euros de almoço com a Maria em 05/12/2026.'}
     return op

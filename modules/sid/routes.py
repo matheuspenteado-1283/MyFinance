@@ -1,3 +1,4 @@
+import datetime
 import re
 
 from flask import jsonify, request, session
@@ -7,21 +8,37 @@ from modules.despesas_mensais.db import get_despesas_mensais, save_despesas_mens
 from modules.extratos.categorizer import NAO_CATEGORIZADO, _normalizar
 from modules.extratos.moeda import normalizar as normalizar_moeda
 
-from . import bp, db, hermes
+from modules.receitas_mensais.db import get_receitas_mensais
+
+from . import bp, consultas, db, hermes, lancar
 from .comandos import interpretar
 from .operacoes import (
-    OperacaoInvalida, alterar, confirmar_sugestoes, descrever_filtro, descrever_mudanca, filtrar, plural, validar,
+    OperacaoInvalida, alterar, confirmar_sugestoes, descrever_filtro, descrever_mudanca, dia_br, filtrar, mes_br,
+    plural, validar,
 )
 
 _MAX_LANCAMENTOS = 5000
-AJUDA = ('Não percebi bem o pedido. Diga o que mudar e em quais lançamentos, por exemplo: '
-         '“tudo que for Uber é Transporte”, “a moeda é BRL”, “coloca tudo na conta Itaú”, '
-         '“lança tudo em 11/2026”, “divide Continente 50/50” ou “coloca Viagem a Roma nos comentários”.')
+AJUDA = ('Não percebi bem o pedido. Pode perguntar, por exemplo, “quanto gastei em Mercado este mês?”, '
+         'corrigir com “tudo que for Uber é Transporte”, “a moeda é BRL”, “coloca tudo na conta Itaú” ou '
+         '“coloca Viagem a Roma nos comentários”, ou lançar com “25 euros de almoço hoje”.')
 
 
 @bp.errorhandler(OperacaoInvalida)
 def _operacao_invalida(erro):
     return jsonify({'resposta': str(erro)})
+
+
+def _fuso(corpo):
+    fuso = corpo.get('fuso')
+    return fuso if type(fuso) is int and abs(fuso) <= 14 * 60 else 0
+
+
+def _hoje(corpo):
+    """O dia no relógio do usuário, que pode não ser o do servidor."""
+    try:
+        return datetime.date.fromisoformat(str(corpo.get('hoje')))
+    except ValueError:
+        return datetime.date.today()
 
 
 def _operacao(corpo, ctx):
@@ -32,16 +49,15 @@ def _operacao(corpo, ctx):
     if corpo.get('lancamentos'):
         # Com um extrato aberto, "do extrato" são todos os lançamentos à vista.
         mensagem = re.sub(r'(?<!\w)(?:d|n)(?:o|esse|este) extrato(?!\w)', '', mensagem, flags=re.I)
-    op = interpretar(mensagem, ctx)
+    op = interpretar(mensagem, ctx, _hoje(corpo))
     if op:
         return validar(op, ctx)
     if mensagem and hermes.configurado():
         try:
-            return validar(hermes.pedir_operacao(mensagem, ctx), ctx)
+            return validar(hermes.pedir_operacao(mensagem, ctx, _hoje(corpo)), ctx)
         except hermes.HermesIndisponivel as e:
             raise OperacaoInvalida(f'Este pedido precisava do agente, mas {e}. Tente de novo ou peça de outra '
-                                   'forma, por exemplo: “tudo que for Uber é Transporte” ou '
-                                   '“coloca Viagem a Roma nos comentários”.') from None
+                                   'forma, por exemplo: “quanto gastei este mês?” ou “tudo que for Uber é Transporte”.') from None
     raise OperacaoInvalida(AJUDA)
 
 
@@ -61,8 +77,8 @@ def _numero(v):
         return 0.0
 
 
-def _de_despesa(d):
-    return {'id': d['id'], 'data': d['data'], 'descricao': d['descricao'], 'valor_original': d['valor_original'],
+def _de_despesa(d, fuso=0):
+    return {'gravado': consultas.dia_local(d.get('criado_em'), fuso), 'id': d['id'], 'data': d['data'], 'descricao': d['descricao'], 'valor_original': d['valor_original'],
             'moeda': d['moeda'], 'cambio': d['cambio_eur'], 'valor_eur': d['valor_eur'],
             'pag1': _numero(d['usr1']), 'pag2': _numero(d['usr2']), 'categoria': d['categoria_final'],
             'receita': bool(d['receita']), 'conta_bancaria': d['conta_bancaria'], 'periodo': d['mes_referencia'],
@@ -84,6 +100,13 @@ _CAMPOS_DA_MUDANCA = {
     'moeda': ('moeda', 'cambio_eur', 'valor_eur'), 'conta': ('conta_bancaria',), 'mes': ('mes_referencia',),
     'divisao': ('usr1', 'usr2', 'diferenca_original', 'status_pago'), 'comentario': ('comentarios',),
 }
+
+
+def _de_receita(r, fuso):
+    return {'gravado': consultas.dia_local(r.get('criado_em'), fuso), 'data': r['data'], 'periodo': r['mes_referencia'],
+            'descricao': r['comentarios'] or r['tipo_receita'] or 'Receita', 'categoria': r['tipo_receita'],
+            'valor_original': r['valor_original'], 'moeda': r['moeda_original'], 'valor_eur': r['valor_eur'],
+            'conta_bancaria': r['conta_bancaria'], 'receita': True, 'comentarios': r['comentarios']}
 
 
 def _regras(linhas):
@@ -113,9 +136,63 @@ def mensagem():
         return jsonify({'resposta': op['resposta'] or AJUDA})
     if op['acao'] in ('gravar', 'desfazer'):
         return jsonify({'acao': op['acao']})
+    if op['acao'] == 'consultar':
+        return jsonify(_consultar(user, op, corpo, linhas))
+    if op['acao'] == 'lancar':
+        return jsonify(_propor_lancamento(user, op['lancamento'], corpo, ctx))
     if linhas:
         return jsonify(_no_extrato(linhas, op, ctx))
-    return jsonify(_propor_nos_gravados(user, op, ctx))
+    return jsonify(_propor_nos_gravados(user, op, ctx, _fuso(corpo)))
+
+
+def _consultar(user, op, corpo, linhas):
+    if linhas and re.search(r'(?<!\w)extrato(?!\w)', str(corpo.get('mensagem')), re.I):
+        onde = 'extrato'
+    else:
+        onde, fuso = 'gravados', _fuso(corpo)
+        # As receitas ligadas a uma despesa são cópias dela: contam uma vez.
+        linhas = [_de_despesa(d, fuso) for d in get_despesas_mensais(user)] + [
+            _de_receita(r, fuso) for r in get_receitas_mensais(user) if not r['despesa_mensal_id']]
+    for t in linhas:
+        t['busca'] = f'{t.get("descricao") or ""} {t.get("comentarios") or ""}'
+    return consultas.responder(linhas, op, onde)
+
+
+def _propor_lancamento(user, novo, corpo, ctx):
+    t, _, sugestao = lancar.montar(user, novo, ctx, _hoje(corpo), db.moedas_das_contas(user))
+    partes = [consultas.dinheiro(t['moeda'], t['valor_original']), f'data {dia_br(t["data"])}',
+              f'categoria {t["categoria"]}']
+    if t['periodo'] != t['data'][:7]:
+        partes.append(f'período {mes_br(t["periodo"])}')
+    if t['conta_bancaria']:
+        partes.append(f'conta {t["conta_bancaria"]}')
+    if t['comentarios']:
+        partes.append(f'comentário “{t["comentarios"]}”')
+    aviso = '' if t['cambio'] is not None else ' Não consegui a cotação agora, por isso fica sem valor em EUR.'
+    return {'resposta': f'Lanço esta {"receita" if t["receita"] else "despesa"}? {t["descricao"]}: {", ".join(partes)}.{aviso}',
+            'novo': {**novo, 'moeda': t['moeda'], 'data': t['data'], 'mes': t['periodo'], 'categoria': t['categoria'],
+                     'receita': t['receita']},
+            'sugestao': sugestao}
+
+
+@bp.route('/api/sid/lancar', methods=['POST'])
+@login_required
+def lancar_confirmado():
+    """Grava o lançamento novo que o usuário acabou de confirmar."""
+    user = session['user_email']
+    corpo = request.get_json(silent=True) or {}
+    ctx = db.contexto(user)
+    novo = validar({'acao': 'lancar', 'lancamento': corpo.get('lancamento')}, ctx)['lancamento']
+    t, achada, _ = lancar.montar(user, novo, ctx, _hoje(corpo), db.moedas_das_contas(user))
+    r = save_despesas_mensais_batch(user, [_para_despesa(
+        t, data=t['data'], descricao=t['descricao'], valor_original=t['valor_original'])])
+    if not r['saved']:
+        return jsonify({'resposta': 'Já existe um lançamento igual nesta conta e nesta data. Não gravei outro.'})
+    if t['categoria'] not in (NAO_CATEGORIZADO, achada['categoria']):
+        db.aprender_agora(user, _regras([{**t, 'mudou': True}]))
+    receita = ' Para aparecer em Receitas Mensais, use lá o botão “Sincronizar de Despesas”.' if t['receita'] else ''
+    return jsonify({'resposta': f'Lançado em Despesas Mensais, período {mes_br(t["periodo"])}.{receita}',
+                    'gravados': 1, 'periodo': t['periodo']})
 
 
 def _nada(op):
@@ -142,14 +219,14 @@ def _no_extrato(linhas, op, ctx):
             'lancamentos': linhas, 'alterados': len(escolhidas)}
 
 
-def _propor_nos_gravados(user, op, ctx):
+def _propor_nos_gravados(user, op, ctx, fuso):
     if op['acao'] == 'confirmar_sugestoes':
         return {'resposta': 'Não há nenhum extrato aberto com sugestões. Anexe um para começar.'}
     if op['acao'] == 'excluir':
         return {'resposta': 'Não apago lançamentos já gravados. Pode fazê-lo em Despesas Mensais.'}
     if op['filtro'].get('entradas'):
         return {'resposta': 'Nos lançamentos já gravados não sei quais são entradas. Diga a descrição ou a categoria.'}
-    escolhidas = filtrar([_de_despesa(d) for d in get_despesas_mensais(user)], op['filtro'])
+    escolhidas = filtrar([_de_despesa(d, fuso) for d in get_despesas_mensais(user)], op['filtro'])
     if not escolhidas:
         return _nada(op)
     if len(escolhidas) > _MAX_LANCAMENTOS:

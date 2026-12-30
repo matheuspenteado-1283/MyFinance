@@ -99,6 +99,23 @@ const EXTRATO = 'Data,Descrição,Valor\n03/11/2026,DROGASIL,-62.90\n04/11/2026,
     await escrever('desfaz');
     await page.waitForFunction(() => /nota minha/.test(document.getElementById('dmTableBody').textContent));
 
+    // Perguntas: responde com os dados, sem alterar nada
+    await escrever('Quais lançamentos foram feitos hoje?');
+    assert.match(await ultima(), /Não há lançamentos com data de .* Encontrei \d+ lançamentos com gravação em/);
+    await foto('sid-7-hoje');
+    await escrever('quanto gastei em 11/2026 por categoria?');
+    assert.match(await ultima(), /Transporte/);
+    await foto('sid-8-categorias');
+
+    // Lançamento novo: propõe, espera a confirmação e aparece na tabela
+    await escrever('gastei 12,50 reais no Almoço Teste em 09/11/2026');
+    assert.match(await ultima(), /Almoço Teste: BRL 12,50, data 09\/11\/2026/);
+    await foto('sid-9-lancar');
+    await page.locator('.sid-acoes button', { hasText: /^Lançar/ }).last().click();
+    await pronta();
+    assert.match(await ultima(), /Lançado em Despesas Mensais, período 11\/2026/);
+    await page.waitForFunction(() => document.getElementById('dmTableBody').textContent.includes('Almoço Teste'));
+
     // Segundo envio do mesmo extrato: aprendeu, lembra a moeda e não duplica
     await page.setInputFiles('#sidArquivo', { name: 'novembro.csv', mimeType: 'text/csv',
         buffer: Buffer.from(EXTRATO + '08/11/2026,UBER EATS 55,-9.00\n') });

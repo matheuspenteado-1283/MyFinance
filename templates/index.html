@@ -12013,17 +12013,17 @@
     <section id="sidPainel" class="sid-painel" role="dialog" aria-label="Conversa com a SID">
         <header class="sid-topo">
             <img src="{{ url_for('static', filename='img/sid.jpg') }}" alt="" width="42" height="42">
-            <div><strong>SID</strong><small>Extratos e correções em massa</small></div>
+            <div><strong>SID</strong><small>Extratos, consultas e lançamentos</small></div>
             <button type="button" id="sidFechar" class="sid-fechar" aria-label="Fechar"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
         </header>
         <div id="sidConversa" class="sid-conversa" role="log" aria-live="polite"></div>
         <div class="sid-escrever">
             <button type="button" id="sidAnexar" class="sid-anexar" aria-label="Anexar extrato"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 11.5l-8.6 8.6a5.5 5.5 0 0 1-7.8-7.8l8.6-8.6a3.7 3.7 0 0 1 5.2 5.2l-8.6 8.6a1.8 1.8 0 0 1-2.6-2.6l7.9-7.9"/></svg></button>
             <input type="file" id="sidArquivo" multiple accept=".pdf,.csv,.xls,.xlsx,.xml" hidden>
-            <textarea id="sidTexto" rows="1" maxlength="1000" placeholder="Peça uma correção" aria-label="Mensagem para a SID"></textarea>
+            <textarea id="sidTexto" rows="1" maxlength="1000" placeholder="Pergunte ou peça" aria-label="Mensagem para a SID"></textarea>
             <button type="button" id="sidEnviar" class="sid-enviar" aria-label="Enviar"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7"/></svg></button>
         </div>
     </section>
-    <script src="{{ url_for('static', filename='js/sid.js') }}?v=1"></script>
+    <script src="{{ url_for('static', filename='js/sid.js') }}?v=2"></script>
 </body>
 </html>

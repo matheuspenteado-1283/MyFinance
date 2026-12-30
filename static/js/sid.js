@@ -1,4 +1,4 @@
-// SID: chat do agente. Lê extratos anexados e faz correções em massa.
+// SID: chat do agente. Lê extratos anexados, responde a perguntas, corrige em massa e lança.
 // O extrato em curso é o mesmo da tela de revisão (parsedTransactions): o que muda num lado aparece no outro.
 (() => {
     const $ = id => document.getElementById(id);
@@ -233,7 +233,7 @@
             guardarEdicoesDaRevisao();
             const antes = porGravar();
             const copia = structuredClone(parsedTransactions);
-            const r = await pedir('/api/sid/mensagem', { ...corpo, lancamentos: antes });
+            const r = await pedir('/api/sid/mensagem', { ...corpo, ...relogio(), lancamentos: antes });
             pronto();
             if (r.error) return falha(r.error, acoesDoExtrato());
             if (r.acao === 'gravar') { seguinte = gravar; return; }
@@ -243,6 +243,8 @@
                 return;
             }
             if (r.confirmar) return propor(r);
+            if (r.consulta) return responder(r);
+            if (r.novo) return proporLancamento(r);
             if (r.lancamentos) {
                 receber(antes, r.lancamentos);
                 desfazer = async () => {
@@ -256,6 +258,40 @@
             dizer(r.resposta, acoesDoExtrato());
         });
         if (seguinte) await seguinte();
+    }
+
+    // "Hoje" é o dia de quem escreve, não o do servidor.
+    function relogio() {
+        const d = new Date(), dois = n => String(n).padStart(2, '0');
+        return { hoje: `${d.getFullYear()}-${dois(d.getMonth() + 1)}-${dois(d.getDate())}`, fuso: -d.getTimezoneOffset() };
+    }
+
+    function responder(r) {
+        const { linhas, grupos, mais } = r.consulta;
+        const corpo = linhas ? tabela(linhas) : `<table class="sid-lista">${grupos.map(g => `<tr>
+            <td>${escHtml(g.nome)}<small>${lancamentos(g.quantidade)}</small></td>
+            <td>${escHtml(g.moeda || '')} ${formatCurrency(g.valor)}</td></tr>`).join('')}</table>`;
+        escrever('sid', `<p>${escHtml(r.resposta)}</p>${corpo}${mais ? `<p>E mais ${mais}.</p>` : ''}`, acoesDoExtrato());
+        // Resposta comprida: fica à vista o início, e não o fim.
+        const msg = [...conversa.querySelectorAll('.sid-msg.sid')].pop();
+        if (msg.offsetHeight > conversa.clientHeight) conversa.scrollTop += msg.getBoundingClientRect().top - conversa.getBoundingClientRect().top - 8;
+    }
+
+    function proporLancamento(r) {
+        const lancar = categoria => () => trabalhar('A lançar...', async pronto => {
+            const f = await pedir('/api/sid/lancar', { lancamento: { ...r.novo, categoria }, ...relogio() });
+            pronto();
+            if (f.error) return falha(f.error);
+            // "Desfazer" repõe correções. Aqui não pode desfazer uma anterior por engano.
+            if (f.gravados) desfazer = null;
+            dizer(f.resposta, [f.gravados && ['Ver Despesas Mensais', () => verDespesas(f.periodo)], ...acoesDoExtrato()]);
+            atualizarDespesas();
+        });
+        dizer(r.sugestao ? `${r.resposta} Pelo histórico, sugiro a categoria ${r.sugestao}.` : r.resposta, [
+            r.sugestao && [`Lançar em ${r.sugestao}`, lancar(r.sugestao), true],
+            [r.sugestao ? 'Lançar sem categoria' : 'Lançar', lancar(r.novo.categoria), !r.sugestao],
+            ['Cancelar', () => dizer('Não lancei nada.', acoesDoExtrato())],
+        ]);
     }
 
     function propor(r) {
@@ -333,7 +369,7 @@
         if (!conversa.children.length) {
             const linhas = porGravar().length;
             escrever('sid', `<p>Olá, sou a SID.</p><p>Anexe um extrato: eu leio, converto para o formato do MyFinance e categorizo com base no seu histórico.</p>
-                <p>Também corrijo lançamentos em massa. Peça, por exemplo, “tudo que for Uber é Transporte”.</p>
+                <p>Também respondo, corrijo e lanço. Por exemplo: “quanto gastei este mês por categoria?”, “tudo que for Uber é Transporte” ou “gastei 25 euros no almoço hoje”.</p>
                 ${linhas ? `<p>Tem ${lancamentos(linhas)} em revisão por gravar.</p>` : ''}`,
                 [['Anexar extrato', () => ficheiro.click(), true], ...acoesDoExtrato()]);
         }

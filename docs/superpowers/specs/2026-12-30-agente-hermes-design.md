@@ -131,6 +131,12 @@ dele, e depois faz as correções em massa que ele pedir por escrito.
   confirmação e permite desfazer. Não apaga lançamentos gravados.
 - Cada pedido vira uma operação (`acao`, `filtro`, `mudar`). Os mais comuns são entendidos no próprio app; os
   outros seguem para o Hermes, se `HERMES_URL` e `HERMES_API_KEY` existirem. O app valida a operação e executa-a.
+- Pedido do Matheus no mesmo dia: a SID é um agente da aplicação, que lê, consulta e lança, na conta de quem está logado.
+  - **Consulta** despesas e receitas: lista, total, quantidade e maiores, por categoria, mês, conta ou moeda. A pergunta
+    vira um filtro e é o app que consulta o banco. O Hermes não vê os lançamentos nem a resposta.
+  - **Lança** despesas e receitas novas ("gastei 25 euros no almoço hoje"), sempre depois de o usuário confirmar.
+  - **Por ligar:** cadastros, planejamento, impostos, empréstimos, investimentos, reservas, trader e relatórios.
+- Se o Hermes responder em texto corrido, o app pede-lhe uma vez o formato certo, dentro dos mesmos 45 segundos.
 - Muda categoria, moeda, conta, período, tipo, divisão e comentário. Descrição, data e valor não se alteram pelo chat.
 - Quando o Hermes falha, a SID diz o motivo: demorou, recusou (com o código), sem ligação ou resposta ilegível.
 - Ao Hermes segue a frase do usuário, sem e-mails, IBAN, números longos e nomes registados, e a lista de

@@ -41,7 +41,7 @@ def categorias(db, email=A):
             db.todos('SELECT descricao, categoria_final FROM despesas_mensais WHERE user_email=%s', (email,))}
 
 
-@pytest.mark.parametrize('rota', ['mensagem', 'aplicar', 'gravar', 'desfazer/1'])
+@pytest.mark.parametrize('rota', ['mensagem', 'aplicar', 'gravar', 'lancar', 'desfazer/1'])
 def test_exige_login(app, db, rota):
     assert app.test_client().post(f'/api/sid/{rota}', json={}).status_code == 401
 
@@ -277,3 +277,119 @@ def test_desfazer_alteracao_anterior_aos_comentarios(dados, cliente):
         depois=(SELECT jsonb_agg(x - 'comentarios') FROM jsonb_array_elements(depois) x)""")
     assert 'Desfeito: repus 2' in c.post(f'/api/sid/desfazer/{r["alteracao_id"]}').json['resposta']
     assert dados.valor("SELECT comentarios FROM despesas_mensais WHERE descricao='UBER TRIP 1'") == 'meu'
+
+
+# ── Perguntas ───────────────────────────────────────────────────────────────
+
+def perguntar(c, texto, **k):
+    r = c.post('/api/sid/mensagem', json={'mensagem': texto, 'hoje': '2026-12-30', 'fuso': 0, **k}).json
+    assert 'confirmar' not in r and 'lancamentos' not in r
+    return r
+
+
+def test_so_responde_com_os_dados_do_proprio_usuario(dados, cliente):
+    r = perguntar(cliente(A), 'quais lançamentos existem?')
+    assert {t['descricao'] for t in r['consulta']['linhas']} == {'UBER TRIP 1', 'UBER TRIP 2', 'CONTINENTE'}
+    assert {t['descricao'] for t in perguntar(cliente(B), 'quais lançamentos existem?')['consulta']['linhas']} == {'UBER TRIP 3'}
+
+
+def test_total_por_moeda_e_em_eur(dados, cliente):
+    dados.exec("UPDATE despesas_mensais SET moeda='EUR' WHERE user_email=%s", (A,))
+    dados.exec("UPDATE despesas_mensais SET moeda='BRL', valor_original=1234.5, valor_eur=200 WHERE descricao='CONTINENTE'")
+    r = perguntar(cliente(A), 'quanto gastei?')
+    assert 'EUR 30,00' in r['resposta'] and 'BRL 1.234,50' in r['resposta'] and '230,00' in r['resposta']
+    dados.exec("UPDATE despesas_mensais SET valor_eur=NULL WHERE descricao='CONTINENTE'")
+    r = perguntar(cliente(A), 'quanto gastei?')
+    assert '1 sem cotação' in r['resposta'] and '230,00' not in r['resposta']
+
+
+def test_por_categoria_ordena_do_maior(dados, cliente):
+    dados.exec("UPDATE despesas_mensais SET moeda='EUR' WHERE user_email=%s", (A,))
+    g = perguntar(cliente(A), 'quanto gastei por categoria?')['consulta']['grupos']
+    assert sorted((x['nome'], x['valor'], x['quantidade']) for x in g) == [('Lazer', 30, 2), ('Mercado', 30, 1)]
+
+
+def test_hoje_sem_despesas_diz_o_que_foi_gravado_hoje(dados, cliente):
+    dados.exec("UPDATE despesas_mensais SET data='2026-12-01', criado_em='2026-12-29 10:00:00+00'")
+    dados.exec("UPDATE despesas_mensais SET criado_em='2026-12-30 23:30:00.5+00' WHERE descricao='CONTINENTE'")
+    r = perguntar(cliente(A), 'Quais lançamentos foram feitos hoje?')
+    assert [t['descricao'] for t in r['consulta']['linhas']] == ['CONTINENTE']
+    assert 'Não há lançamentos com data de 30/12/2026' in r['resposta'] and '1 lançamento com gravação em 30/12/2026' in r['resposta']
+    # 23:30 em UTC já é dia 31 uma hora a leste.
+    assert 'consulta' not in perguntar(cliente(A), 'Quais lançamentos foram feitos hoje?', fuso=60)
+
+
+def test_receitas_lancadas_a_mao_contam_uma_vez(dados, cliente):
+    dados.exec("UPDATE despesas_mensais SET receita=1, moeda='EUR' WHERE descricao='CONTINENTE'")
+    for despesa_id, valor in ((dados.valor("SELECT id FROM despesas_mensais WHERE descricao='CONTINENTE'"), 30), (None, 70)):
+        dados.exec("INSERT INTO receitas_mensais (user_email, data, tipo_receita, valor_original, moeda_original, valor_eur, "
+                   "mes_referencia, despesa_mensal_id) VALUES (%s,'2026-12-02','Salário',%s,'EUR',%s,'2026-12',%s)",
+                   (A, valor, valor, despesa_id))
+    assert 'EUR 100,00' in perguntar(cliente(A), 'quanto recebi?')['resposta']
+    # Uma correção não pode chegar às receitas lançadas à mão.
+    r = pedir(cliente(A), 'coloca X1 nos comentários')
+    assert len(r['confirmar']['ids']) == 3
+
+
+def test_pergunta_sobre_o_extrato_aberto(dados, cliente):
+    r = perguntar(cliente(A), 'quantos lançamentos do extrato estão sem categoria?', lancamentos=[lanc('X'), lanc('Y', categoria='Lazer')])
+    assert 'extrato' in r['resposta'] and '1 lançamento' in r['resposta']
+    assert 'gravados' in perguntar(cliente(A), 'quantos lançamentos existem?', lancamentos=[lanc('X')])['resposta']
+
+
+def test_hermes_traduz_perguntas_sem_ver_os_dados(dados, cliente, agente):
+    agente['resposta'] = '{"acao":"consultar","filtro":{"texto":"uber"},"medida":"quantidade"}'
+    r = perguntar(cliente(A), 'me conta aí se andei muito de carro com a tal da Uber ultimamente')
+    assert '2 lançamentos' in r['resposta']
+    enviado = json.dumps(agente['pedidos'][0][1]['json'], ensure_ascii=False)
+    assert 'UBER TRIP' not in enviado and 'CONTINENTE' not in enviado and '2026-12-30' in enviado
+
+
+def test_hermes_em_prosa_tem_segunda_oportunidade(dados, cliente, agente, monkeypatch):
+    import modules.sid.hermes as h
+    respostas = ['Claro! Vou ver os seus dados.', '{"acao":"consultar","filtro":{"todos":true},"medida":"quantidade"}']
+    enviados = []
+
+    class R:
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return {'choices': [{'message': {'content': respostas[len(enviados) - 1]}}]}
+
+    def post(url, **k):
+        enviados.append(k)
+        return R()
+    monkeypatch.setattr(h.requests, 'post', post)
+    assert '3 lançamentos' in perguntar(cliente(A), 'faz a tua magia aí com tudo o que tens')['resposta']
+    assert len(enviados) == 2 and enviados[1]['timeout'] <= enviados[0]['timeout']
+
+
+# ── Lançamentos novos ───────────────────────────────────────────────────────
+
+def test_lancar_so_grava_depois_de_confirmar(dados, cliente):
+    c = cliente(A)
+    r = c.post('/api/sid/mensagem', json={'mensagem': 'gastei 25 reais no Uber hoje', 'hoje': '2026-12-30'}).json
+    assert 'BRL 25,00' in r['resposta'] and '30/12/2026' in r['resposta'] and r['novo']['categoria']
+    assert dados.valor('SELECT COUNT(*) FROM despesas_mensais') == 4
+    r = c.post('/api/sid/lancar', json={'lancamento': {**r['novo'], 'categoria': 'Transporte'}}).json
+    assert r['gravados'] == 1
+    t = dados.todos("SELECT * FROM despesas_mensais WHERE descricao='Uber'")[0]
+    assert (t['user_email'], t['valor_original'], t['moeda'], t['categoria_final'], t['mes_referencia'], t['status_pago']) == \
+        (A, 25, 'BRL', 'Transporte', '2026-12', 'OK')
+    assert round(t['valor_eur'], 2) == 4
+    assert dados.valor("SELECT categoria FROM categorias_aprendidas WHERE user_email=%s AND padrao_descricao='uber'", (A,)) == 'Transporte'
+
+
+def test_lancar_sem_moeda_pergunta_ou_usa_a_da_conta(dados, cliente):
+    c = cliente(A)
+    assert 'moeda' in pedir(c, 'gastei 18 no cinema')['resposta'].lower()
+    c.post('/api/cad_contas', json={'descricao': 'Itaú', 'moeda': 'BRL'})
+    assert pedir(c, 'gastei 18 no cinema na conta Itaú')['novo']['moeda'] == 'BRL'
+
+
+@pytest.mark.parametrize('mau', [None, {}, {'descricao': 'x', 'valor': -1, 'moeda': 'EUR'}, {'descricao': 'x', 'valor': 'nan'},
+                                 {'descricao': 'x', 'valor': 5, 'moeda': 'EUR', 'categoria': 'De outro'}])
+def test_lancar_recusa_dados_invalidos(dados, cliente, mau):
+    assert 'gravados' not in cliente(A).post('/api/sid/lancar', json={'lancamento': mau}).json
+    assert dados.valor('SELECT COUNT(*) FROM despesas_mensais') == 4
