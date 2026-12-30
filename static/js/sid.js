@@ -304,7 +304,8 @@
     }
 
     // ── Outras telas ─────────────────────────────────────────────────────────
-    const visivel = id => $(id).style.display !== 'none' && $(id).offsetParent !== null;
+    // As telas são position: fixed, por isso offsetParent é sempre null.
+    const visivel = id => $(id).getClientRects().length > 0;
 
     function atualizarDespesas() {
         if (visivel('despesasMensaisModule')) loadDespesasMensais();

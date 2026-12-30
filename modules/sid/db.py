@@ -5,9 +5,10 @@ from db.connection import get_connection
 from modules.cadastros.db.usuarios import get_pagador_labels
 
 CAMPOS = ('moeda', 'cambio_eur', 'valor_eur', 'usr1', 'usr2', 'diferenca_original', 'status_pago',
-           'categoria_final', 'receita', 'conta_bancaria', 'mes_referencia')
+           'categoria_final', 'receita', 'conta_bancaria', 'mes_referencia', 'comentarios')
 _TIPOS = ('id int, moeda text, cambio_eur real, valor_eur real, usr1 text, usr2 text, diferenca_original real, '
-          'status_pago text, categoria_final text, receita int, conta_bancaria text, mes_referencia text')
+          'status_pago text, categoria_final text, receita int, conta_bancaria text, mes_referencia text, '
+          'comentarios text')
 
 
 def init_tables():
@@ -122,7 +123,9 @@ def desfazer(user_email, alteracao_id):
             return None
         depois = {d['id']: d for d in alt['depois']}
         atuais = {d['id']: d for d in json.loads(_json(_ler(conn, user_email, depois)))}
-        repor = [a for a in alt['antes'] if atuais.get(a['id']) == depois[a['id']]]
+        # Uma alteração antiga pode não ter todos os campos de hoje: os que faltam ficam como estão.
+        repor = [{**atuais[a['id']], **a} for a in alt['antes']
+                 if a['id'] in atuais and depois[a['id']].items() <= atuais[a['id']].items()]
         if repor:
             _escrever(conn, user_email, repor)
         for r in alt['regras']:

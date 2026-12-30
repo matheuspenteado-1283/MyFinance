@@ -1,3 +1,5 @@
+import re
+
 from flask import jsonify, request, session
 
 from modules.auth import login_required
@@ -14,7 +16,7 @@ from .operacoes import (
 _MAX_LANCAMENTOS = 5000
 AJUDA = ('Não percebi bem o pedido. Diga o que mudar e em quais lançamentos, por exemplo: '
          '“tudo que for Uber é Transporte”, “a moeda é BRL”, “coloca tudo na conta Itaú”, '
-         '“lança tudo em 11/2026” ou “divide Continente 50/50”.')
+         '“lança tudo em 11/2026”, “divide Continente 50/50” ou “coloca Viagem a Roma nos comentários”.')
 
 
 @bp.errorhandler(OperacaoInvalida)
@@ -27,14 +29,19 @@ def _operacao(corpo, ctx):
     if corpo.get('operacao'):
         return validar(corpo['operacao'], ctx)
     mensagem = str(corpo.get('mensagem') or '').strip()[:1000]
+    if corpo.get('lancamentos'):
+        # Com um extrato aberto, "do extrato" são todos os lançamentos à vista.
+        mensagem = re.sub(r'(?<!\w)(?:d|n)(?:o|esse|este) extrato(?!\w)', '', mensagem, flags=re.I)
     op = interpretar(mensagem, ctx)
     if op:
         return validar(op, ctx)
     if mensagem and hermes.configurado():
         try:
             return validar(hermes.pedir_operacao(mensagem, ctx), ctx)
-        except hermes.HermesIndisponivel:
-            raise OperacaoInvalida('O agente não respondeu agora. ' + AJUDA) from None
+        except hermes.HermesIndisponivel as e:
+            raise OperacaoInvalida(f'Este pedido precisava do agente, mas {e}. Tente de novo ou peça de outra '
+                                   'forma, por exemplo: “tudo que for Uber é Transporte” ou '
+                                   '“coloca Viagem a Roma nos comentários”.') from None
     raise OperacaoInvalida(AJUDA)
 
 
@@ -58,7 +65,8 @@ def _de_despesa(d):
     return {'id': d['id'], 'data': d['data'], 'descricao': d['descricao'], 'valor_original': d['valor_original'],
             'moeda': d['moeda'], 'cambio': d['cambio_eur'], 'valor_eur': d['valor_eur'],
             'pag1': _numero(d['usr1']), 'pag2': _numero(d['usr2']), 'categoria': d['categoria_final'],
-            'receita': bool(d['receita']), 'conta_bancaria': d['conta_bancaria'], 'periodo': d['mes_referencia']}
+            'receita': bool(d['receita']), 'conta_bancaria': d['conta_bancaria'], 'periodo': d['mes_referencia'],
+            'comentarios': d['comentarios'] or ''}
 
 
 def _para_despesa(t, **extra):
@@ -67,14 +75,14 @@ def _para_despesa(t, **extra):
             'usr1': _numero(t.get('pag1')), 'usr2': _numero(t.get('pag2')), 'diferenca_original': diferenca,
             'status_pago': 'OK' if diferenca < 0.01 else 'NOK', 'categoria_final': t.get('categoria') or NAO_CATEGORIZADO,
             'receita': 1 if t.get('receita') else 0, 'conta_bancaria': t.get('conta_bancaria') or '',
-            'mes_referencia': t.get('periodo'), **extra}
+            'mes_referencia': t.get('periodo'), 'comentarios': t.get('comentarios') or '', **extra}
 
 
 # O que cada mudança pode alterar num lançamento já gravado. O resto fica como está.
 _CAMPOS_DA_MUDANCA = {
     'categoria': ('categoria_final', 'receita'), 'receita': ('categoria_final', 'receita'),
     'moeda': ('moeda', 'cambio_eur', 'valor_eur'), 'conta': ('conta_bancaria',), 'mes': ('mes_referencia',),
-    'divisao': ('usr1', 'usr2', 'diferenca_original', 'status_pago'),
+    'divisao': ('usr1', 'usr2', 'diferenca_original', 'status_pago'), 'comentario': ('comentarios',),
 }
 
 
@@ -213,8 +221,7 @@ def gravar():
         if validas and t.get('categoria') not in validas:
             t['categoria'] = NAO_CATEGORIZADO
     r = save_despesas_mensais_batch(user, [
-        _para_despesa(t, data=t.get('data'), descricao=t.get('descricao'), valor_original=t.get('valor_original'),
-                      comentarios=t.get('comentarios') or '') for t in linhas])
+        _para_despesa(t, data=t.get('data'), descricao=t.get('descricao'), valor_original=t.get('valor_original')) for t in linhas])
     db.aprender_agora(user, _regras(linhas))
     texto = f'Gravei {plural(r["saved"])} em Despesas Mensais.'
     if r['skipped_duplicates']:
