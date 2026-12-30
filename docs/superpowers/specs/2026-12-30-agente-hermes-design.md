@@ -1,7 +1,7 @@
 # Agente de conversão e categorização (Hermes) no MyFinance
 
 **Data:** 2026-12-30
-**Estado:** proposta, aguardando aprovação do Matheus
+**Estado:** aprovado pelo Matheus em 2026-12-30
 **Módulos:** `modules/extratos`, `modules/auth`, novo `modules/hermes`
 
 ## 1. Objetivo
