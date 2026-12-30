@@ -9,7 +9,7 @@ from .db import (
     delete_receita_mensal, sync_receitas_from_despesas_mensais, get_totais_receitas,
     get_relatorio_receitas_v2,
 )
-from exchange_api import get_exchange_rate
+from exchange_api import CotacaoIndisponivel, get_exchange_rate
 
 
 @bp.route('/api/receitas_mensais', methods=['GET'])
@@ -51,6 +51,8 @@ def api_get_cotacao():
     try:
         rate = get_exchange_rate(date, from_cur, to)
         return jsonify({'cotacao': rate})
+    except CotacaoIndisponivel:
+        return jsonify({'error': 'Cotação indisponível'}), 503
     except Exception as e:
         return jsonify({'error': str(e)}), 400
 

@@ -749,7 +749,7 @@ def get_annual_report(user_email: str, ano: int):
     conn = get_connection()
     c = conn.cursor()
     c.execute('''
-        SELECT categoria_final, total_usr1, total_usr2, total_geral
+        SELECT categoria_final, moeda, total_usr1, total_usr2, total_geral
         FROM despesas_anuais
         WHERE user_email = %s AND ano = %s
         ORDER BY total_geral DESC

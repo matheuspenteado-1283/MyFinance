@@ -2,9 +2,10 @@ import os
 import io
 import pandas as pd
 from flask import request, jsonify, send_file, session, current_app
-from werkzeug.utils import secure_filename
 
 from . import bp
+from config import caminho_upload
+from exchange_api import CotacaoIndisponivel, get_exchange_rate
 from .db import (
     get_all_posicoes, add_posicao, update_posicao, delete_posicao, clear_posicoes,
     get_mensal, upsert_mensal, delete_mensal, get_resumo, _mes_atual,
@@ -97,32 +98,40 @@ def api_upload_reservas():
     if 'file' not in request.files:
         return jsonify({'error': 'Nenhum arquivo'}), 400
     file = request.files['file']
-    filepath = os.path.join(current_app.config['UPLOAD_FOLDER'], secure_filename(file.filename))
+    filepath = caminho_upload(current_app.config['UPLOAD_FOLDER'], file.filename)
     file.save(filepath)
     try:
         filename = file.filename.lower()
         df = pd.read_excel(filepath) if filename.endswith(('.xls', '.xlsx')) else pd.read_csv(filepath)
-        clear_posicoes(session['user_email'])
+        linhas = []
         for _, row in df.iterrows():
             valor_inv = float(row.get('valor_inv', row.get('Valor Investimento', 0)) or 0)
             qtd = float(row.get('qtd', row.get('Quantidade', 1)) or 1)
             data_inicio = str(row.get('data_inv', row.get('Data Investimento', '')) or '')
             tp_reserva = row.get('tp_reserva', row.get('Tipo Reserva', row.get('Tipo Investimento', '')))
-            pos_id = add_posicao(
-                session['user_email'],
-                str(row.get('banco', row.get('Banco', ''))),
-                str(tp_reserva),
-                str(row.get('moeda', row.get('Moeda', 'BRL'))),
-                data_inicio,
-                valor_inv * qtd,
-            )
+            moeda = str(row.get('moeda', row.get('Moeda', 'BRL')))
             valor_atual = float(row.get('valor_atual', row.get('Valor Atual', 0)) or 0)
             aporte = float(row.get('aporte', row.get('Aporte', 0)) or 0)
             taxa = float(row.get('taxa', row.get('Taxa', 0)) or 0)
             mes_referencia = data_inicio[:7] if len(data_inicio) >= 7 else _mes_atual()
-            upsert_mensal(pos_id, session['user_email'], mes_referencia, valor_atual, aporte, 0, taxa)
+            # Pede já as cotações: se alguma faltar, as reservas existentes não são apagadas.
+            get_exchange_rate(data_inicio[:10] or 'latest', moeda)
+            get_exchange_rate(f'{mes_referencia}-01', moeda)
+            linhas.append((
+                (str(row.get('banco', row.get('Banco', ''))), str(tp_reserva), moeda,
+                 data_inicio, valor_inv * qtd),
+                (mes_referencia, valor_atual, aporte, 0, taxa),
+            ))
+        clear_posicoes(session['user_email'])
+        for posicao, mensal in linhas:
+            pos_id = add_posicao(session['user_email'], *posicao)
+            upsert_mensal(pos_id, session['user_email'], *mensal)
         os.remove(filepath)
         return jsonify({'status': 'ok'})
+    except CotacaoIndisponivel:
+        if os.path.exists(filepath):
+            os.remove(filepath)
+        raise
     except Exception as e:
         if os.path.exists(filepath):
             os.remove(filepath)

@@ -159,6 +159,18 @@ def change_user_email(current_email: str, password: str, new_email: str) -> dict
             'investimentos_mensal',
             'trader_positions',
             'relatorios_configurados',
+            'reservas_posicoes',
+            'reservas_mensal',
+            'budget_items',
+            # extratos: regras aprendidas e importações
+            'categorias_aprendidas',
+            'extrato_importacoes',
+            'categorizacao_medicoes',
+            'sid_alteracoes',
+            # agente e preferências
+            'ai_analyses',
+            'ai_chat_history',
+            'user_settings',
             # cadastros
             'cad_investimentos',
             'cad_despesas',
@@ -167,6 +179,11 @@ def change_user_email(current_email: str, password: str, new_email: str) -> dict
             'cad_usuarios',
             'tb_tipo_imposto',
         ]
+        # O novo e-mail não pertence a nenhuma conta (verificado acima). Sobras de uma
+        # conta antiga nestas tabelas violariam a unicidade e impediriam a troca.
+        for table in ('categorias_aprendidas', 'user_settings'):
+            c.execute(f'DELETE FROM {table} WHERE LOWER(user_email) = %s', (new,))
+
         for table in TABLES:
             c.execute(
                 f'UPDATE {table} SET user_email = %s WHERE LOWER(user_email) = %s',
@@ -197,6 +214,8 @@ def limpar_dados_usuario(email: str):
     c.execute('DELETE FROM receitas_mensais WHERE LOWER(user_email) = %s', (email_lower,))
     c.execute('DELETE FROM lcto_impostos WHERE LOWER(user_email) = %s', (email_lower,))
     c.execute('DELETE FROM lcto_emprestimos WHERE LOWER(user_email) = %s', (email_lower,))
-    c.execute('DELETE FROM categorias_aprendidas')
+    c.execute('DELETE FROM categorias_aprendidas WHERE LOWER(user_email) = %s', (email_lower,))
+    c.execute('DELETE FROM categorizacao_medicoes WHERE LOWER(user_email) = %s', (email_lower,))
+    c.execute('DELETE FROM sid_alteracoes WHERE LOWER(user_email) = %s', (email_lower,))
     conn.commit()
     conn.close()

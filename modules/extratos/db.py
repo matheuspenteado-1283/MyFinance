@@ -95,6 +95,23 @@ def init_tables():
     c.execute('CREATE INDEX IF NOT EXISTS ix_staging_import '
               'ON extrato_linhas_staging (importacao_id, linha_idx)')
 
+    # ── Medição: por importação, o que cada origem resolveu e o que o usuário mudou ──
+    c.execute('''
+        CREATE TABLE IF NOT EXISTS categorizacao_medicoes (
+            id                SERIAL PRIMARY KEY,
+            user_email        TEXT NOT NULL,
+            criada_em         TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+            total             INTEGER NOT NULL DEFAULT 0,
+            correcao          INTEGER NOT NULL DEFAULT 0,
+            historico         INTEGER NOT NULL DEFAULT 0,
+            sugestao          INTEGER NOT NULL DEFAULT 0,
+            nenhuma           INTEGER NOT NULL DEFAULT 0,
+            confirmadas       INTEGER,
+            corrigidas        INTEGER,
+            nao_categorizadas INTEGER
+        )
+    ''')
+
     conn.commit()
     conn.close()
 
@@ -110,39 +127,6 @@ def save_category_rule(description: str, category: str, user_email: str = None):
     ''', (description.lower().strip(), category, user_email))
     conn.commit()
     conn.close()
-
-
-def guess_category(description: str, user_email: str = None) -> str:
-    conn = get_connection()
-    c = conn.cursor()
-
-    desc_lower = description.lower().strip()
-
-    if user_email:
-        c.execute('SELECT categoria FROM categorias_aprendidas '
-                  'WHERE user_email = %s AND padrao_descricao = %s',
-                  (user_email, desc_lower))
-    else:
-        c.execute('SELECT categoria FROM categorias_aprendidas '
-                  'WHERE padrao_descricao = %s', (desc_lower,))
-    row = c.fetchone()
-    if row:
-        conn.close()
-        return row['categoria']
-
-    if user_email:
-        c.execute('SELECT padrao_descricao, categoria FROM categorias_aprendidas '
-                  'WHERE user_email = %s', (user_email,))
-    else:
-        c.execute('SELECT padrao_descricao, categoria FROM categorias_aprendidas')
-    all_rules = c.fetchall()
-    conn.close()
-
-    for rule in all_rules:
-        if rule['padrao_descricao'] in desc_lower:
-            return rule['categoria']
-
-    return 'Não Categorizado'
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -254,20 +238,51 @@ def salvar_linhas_staging(importacao_id: int, linhas: list):
     conn.close()
 
 
-def confirmar_importacao(importacao_id: int):
+def confirmar_importacao(importacao_id: int, user_email: str):
+    """Confirma a importação do próprio usuário. Devolve a linha, ou None se não for dele."""
     conn = get_connection()
-    c = conn.cursor()
-    c.execute('UPDATE extrato_importacoes '
-              "SET status = 'confirmada', confirmada_em = NOW() WHERE id = %s",
-              (importacao_id,))
+    row = conn.execute(
+        "UPDATE extrato_importacoes SET status = 'confirmada', confirmada_em = NOW() "
+        'WHERE id = %s AND user_email = %s RETURNING id, receita_id',
+        (importacao_id, user_email)).fetchone()
     conn.commit()
     conn.close()
+    return dict(row) if row else None
 
 
-def descartar_importacao(importacao_id: int):
+def descartar_importacao(importacao_id: int, user_email: str) -> bool:
     conn = get_connection()
-    c = conn.cursor()
-    c.execute("UPDATE extrato_importacoes SET status = 'descartada' WHERE id = %s",
-              (importacao_id,))
+    row = conn.execute(
+        "UPDATE extrato_importacoes SET status = 'descartada' "
+        'WHERE id = %s AND user_email = %s RETURNING id',
+        (importacao_id, user_email)).fetchone()
     conn.commit()
     conn.close()
+    return row is not None
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Medição da categorização
+# ─────────────────────────────────────────────────────────────────────────────
+
+def criar_medicao(user_email: str, por_origem: dict) -> int:
+    conn = get_connection()
+    row = conn.execute('''
+        INSERT INTO categorizacao_medicoes (user_email, total, correcao, historico, sugestao, nenhuma)
+        VALUES (%s, %s, %s, %s, %s, %s) RETURNING id
+    ''', (user_email, sum(por_origem.values()),
+          *(por_origem.get(o, 0) for o in ('correcao', 'historico', 'sugestao', 'nenhuma')))).fetchone()
+    conn.commit()
+    conn.close()
+    return row['id']
+
+
+def atualizar_medicao(user_email, medicao_id, confirmadas, corrigidas, nao_categorizadas) -> bool:
+    conn = get_connection()
+    row = conn.execute('''
+        UPDATE categorizacao_medicoes SET confirmadas=%s, corrigidas=%s, nao_categorizadas=%s
+        WHERE id=%s AND user_email=%s RETURNING id
+    ''', (confirmadas, corrigidas, nao_categorizadas, medicao_id, user_email)).fetchone()
+    conn.commit()
+    conn.close()
+    return row is not None

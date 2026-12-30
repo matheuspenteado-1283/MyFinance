@@ -132,7 +132,7 @@ def _investimentos_como_reservas(user_email: str):
     pois Investimentos não guarda histórico de câmbio por mês como Reservas faz
     (congelamento); é uma aproximação aceite só para exibição e total consolidado."""
     from modules.investimentos.db import get_all_posicoes as get_all_investimentos
-    from exchange_api import get_exchange_rate
+    from exchange_api import cotacao_ou_none
 
     investimentos = get_all_investimentos(user_email)
     cache_rate = {}
@@ -142,9 +142,11 @@ def _investimentos_como_reservas(user_email: str):
         moeda = (pos.get('moeda') or 'BRL').upper()
         if moeda not in cache_rate:
             cache_rate[moeda] = (
-                get_exchange_rate('latest', moeda, MOEDA_ANCORA) if moeda != MOEDA_ANCORA else 1.0
+                cotacao_ou_none('latest', moeda, MOEDA_ANCORA) if moeda != MOEDA_ANCORA else 1.0
             )
-        rate = cache_rate[moeda]
+        # Sem cotação, a posição fica fora do total em EUR, que é marcado como incompleto.
+        pos['sem_cotacao'] = cache_rate[moeda] is None
+        rate = cache_rate[moeda] or 0.0
 
         pos['moeda'] = moeda
         pos['tp_reserva'] = pos.pop('tp_investimento', None)
@@ -344,9 +346,12 @@ def get_resumo(user_email: str, moeda_base=None):
     custo_eur = sum(_to_float(p.get('custo_acumulado_eur')) for p in posicoes)
     pnl_eur = total_eur - custo_eur
 
-    from exchange_api import get_exchange_rate
-    rate = get_exchange_rate('latest', MOEDA_ANCORA, moeda_base) if moeda_base != MOEDA_ANCORA else 1.0
+    from exchange_api import cotacao_ou_none
+    rate = cotacao_ou_none('latest', MOEDA_ANCORA, moeda_base) if moeda_base != MOEDA_ANCORA else 1.0
+    if rate is None:  # sem cotação para a moeda base, mostra-se o total em EUR
+        moeda_base, rate = MOEDA_ANCORA, 1.0
     total_consolidado = {
+        'incompleto': any(p.get('sem_cotacao') for p in posicoes),
         'moeda': moeda_base,
         'valor_atual': total_eur * rate,
         'custo_acumulado': custo_eur * rate,

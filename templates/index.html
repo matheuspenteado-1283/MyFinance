@@ -247,6 +247,12 @@
             margin: 0;
         }
 
+        /* Ecrã pequeno: o painel rola inteiro e a tabela mantém uma altura utilizável */
+        @media (max-width: 820px), (max-height: 700px) {
+            #reviewSection.full-screen-mode { overflow-y: auto !important; }
+            #reviewSection.full-screen-mode .table-container { flex: 0 0 auto; height: 65vh; }
+        }
+
         /* Contêiner de scroll da tabela de revisão */
         #reviewSection .table-container {
             width: 100%;
@@ -293,6 +299,33 @@
         .conf-banner.amber  .conf-score { color: #f59e0b; }
         .conf-banner.red    { border-color: #ef4444; color: #fca5a5; }
         .conf-banner.red    .conf-score { color: #ef4444; }
+
+        /* Categorização: resumo por origem, sugestões e moeda em falta */
+        .cat-panel { border: 1px solid rgba(45, 212, 191, 0.45); background: rgba(13, 60, 68, 0.45); border-radius: 14px; padding: 0.9rem 1.1rem; margin: 0 0 0.75rem; flex-shrink: 0; }
+        .cat-panel-top { display: flex; flex-wrap: wrap; align-items: center; gap: 0.6rem 1.2rem; }
+        .cat-panel-top > div { flex: 1 1 280px; }
+        .cat-panel strong { display: block; font-size: 1.05rem; }
+        .cat-panel small { color: var(--text-muted); font-size: 0.85rem; }
+        .cat-bar { display: flex; gap: 3px; height: 8px; margin: 0.7rem 0 0.5rem; border-radius: 5px; overflow: hidden; }
+        .cat-key { display: flex; flex-wrap: wrap; gap: 0.3rem 1.1rem; font-size: 0.85rem; }
+        .cat-dot::before { content: ''; display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 7px; background: var(--c); }
+        .cat-moeda { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 0.7rem; margin-top: 0.8rem; padding-top: 0.8rem; border-top: 1px solid rgba(245, 215, 122, 0.35); color: #f5d77a; }
+        .cat-moeda label { display: inline-flex; align-items: center; gap: 6px; color: var(--text-muted); font-size: 0.85rem; }
+        .cat-btn { border: 1px solid #2dd4bf; background: rgba(45, 212, 191, 0.13); color: #9af3e6; border-radius: 9px; min-height: 36px; padding: 0 0.9rem; font: inherit; font-size: 0.88rem; font-weight: 600; cursor: pointer; }
+        .cat-btn:hover { background: rgba(45, 212, 191, 0.25); }
+        .cat-btn.cheio { background: #2dd4bf; color: #04201f; }
+        .cat-btn.neutro { border-color: rgba(148, 163, 184, 0.4); background: transparent; color: inherit; }
+        .cat-btn.neutro[aria-pressed="true"] { background: rgba(59, 130, 246, 0.25); border-color: #60a5fa; }
+        .cat-btn:focus-visible, .moeda-select:focus-visible { outline: 2px solid #2dd4bf; outline-offset: 2px; }
+        .cat-filtros { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-top: 0.8rem; }
+        .cat-sug { display: flex; align-items: center; gap: 0.6rem; white-space: normal; }
+        .cat-sug b { color: #f5d77a; }
+        .moeda-select { background: rgba(212, 175, 55, 0.14); color: #f5d77a; border: 1px solid rgba(245, 215, 122, 0.35); border-radius: 999px; padding: 3px 8px; font: inherit; font-size: 0.8rem; font-weight: 600; cursor: pointer; }
+        .moeda-select option { background: #0f172a; color: #f8fafc; }
+        .moeda-select.falta { border-color: #f59e0b; box-shadow: 0 0 0 2px rgba(245, 158, 11, 0.35); }
+        #reviewSection tr.cat-pendente td { background: rgba(245, 215, 122, 0.055); }
+        .aviso-cotacao { display: flex; flex-wrap: wrap; align-items: center; gap: 0.6rem 1rem; margin: 0 0 1rem; padding: 0.7rem 1rem; border: 1px solid rgba(245, 158, 11, 0.5); border-radius: 10px; color: #fcd34d; font-size: 0.9rem; }
+        .aviso-cotacao[hidden] { display: none; }
 
         table { width: 100%; border-collapse: collapse; text-align: left; }
         th, td { padding: 0.5rem; border-bottom: 1px solid var(--glass-border); }
@@ -1474,6 +1507,7 @@
 
     </style>
     <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}?v=trader-filters-1">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/sid.css') }}?v=1">
 </head>
 <body>
 
@@ -2246,6 +2280,10 @@
                         <label>Comentários</label>
                         <input type="text" id="cc_obs" class="auth-input" placeholder="Observações livres">
                     </div>
+                    <div class="form-field">
+                        <label for="cc_moeda">Moeda da conta</label>
+                        <select id="cc_moeda" class="auth-input"></select>
+                    </div>
                 </div>
                 <div style="display:flex;gap:15px;margin-top:2rem;align-items:center;">
                     <button type="submit" class="btn btn-sm" id="cadContaBtn"><i class="fa-solid fa-check"></i> Salvar Conta</button>
@@ -2266,6 +2304,7 @@
                     <th onclick="sortTableGeneric('contasTable', 3)">Dados Acesso <i class="sort-icon fa-solid fa-sort" data-col="3"></i></th>
                     <th>Senha</th>
                     <th onclick="sortTableGeneric('contasTable', 5)">Comentários <i class="sort-icon fa-solid fa-sort" data-col="5"></i></th>
+                    <th onclick="sortTableGeneric('contasTable', 6)">Moeda <i class="sort-icon fa-solid fa-sort" data-col="6"></i></th>
                     <th style="width:120px;text-align:center;">Ações</th>
                 </tr></thead>
                 <tbody id="contasTableBody"></tbody>
@@ -2546,6 +2585,8 @@
                 <button class="btn btn-xs" id="confDetailsBtn">Ver checagens</button>
             </div>
 
+            <div id="catPanel" class="cat-panel" style="display:none;" aria-live="polite"></div>
+
             <div id="reviewLoadingState" style="display:none; flex-direction:column; align-items:center; justify-content:center; gap:1rem; padding: 5rem 0; color: var(--text-muted);">
                 <div class="loader" style="display:block; width:40px; height:40px; border-width:4px;"></div>
                 <div>Carregando transações...</div>
@@ -2557,13 +2598,14 @@
                         <tr>
                             <th class="review-del-col" aria-label="Excluir"></th>
                             <th>Receita</th>
+                            <th>Histórico<br><input type="text" class="filter-input" data-col-class="col-historico" placeholder="Filtrar..."></th>
                             <th>Categoria<br><input type="text" class="filter-input" data-col-class="col-categoria" placeholder="Filtrar..."></th>
+                            <th>Origem</th>
                             <th>Data<br><input type="text" class="filter-input" data-col-class="col-data" placeholder="Filtrar..."></th>
                             <th>Período de Lançamento</th>
-                            <th>Histórico<br><input type="text" class="filter-input" data-col-class="col-historico" placeholder="Filtrar..."></th>
                             <th>Original</th>
                             <th>Câmbio</th>
-                            <th>Valor (EUR)</th>
+                            <th>Equivalente (EUR)</th>
                             <th><span id="reviewLabelPag1">Pag1</span><br><small style="font-weight:normal;font-size:0.7rem;">☐ <a href="#" onclick="applyAllUsr(1);return false;" style="color:var(--primary);text-decoration:none;">100%</a></small></th>
                             <th><span id="reviewLabelPag2">Pag2</span><br><small style="font-weight:normal;font-size:0.7rem;">☐ <a href="#" onclick="applyAllUsr(2);return false;" style="color:var(--primary);text-decoration:none;">100%</a></small></th>
                             <th>Diferença</th>
@@ -2577,7 +2619,7 @@
                     </tbody>
                     <tfoot>
                         <tr>
-                            <th colspan="6" style="text-align: right">Subtotal Visível:</th>
+                            <th colspan="7" style="text-align: right">Subtotal Visível:</th>
                             <th id="sumOrig">0,00</th>
                             <th></th>
                             <th id="sumEur">0,00</th>
@@ -2624,6 +2666,8 @@
                 <h2 id="dmHeaderAno" style="margin:0; color:var(--primary); font-size:1.8rem;">—</h2>
             </div>
         </div>
+
+        <div id="dmSemCotacao" class="aviso-cotacao" hidden></div>
 
         <!-- Barra de Filtro por Mês + Botões -->
         <div id="dmBotoesArea" style="display:flex; align-items:center; gap:6px; flex-wrap:nowrap; overflow-x:auto; margin-bottom:1.5rem; position:relative; padding-bottom:2px;">
@@ -2892,6 +2936,9 @@
             <select id="dmMoedaSelect" class="auth-input" style="width:100%; margin-bottom:1.5rem;">
                 <option value="EUR">EUR - Euro</option>
                 <option value="BRL">BRL - Real Brasileiro</option>
+                <option value="USD">USD - Dólar</option>
+                <option value="GBP">GBP - Libra</option>
+                <option value="CHF">CHF - Franco suíço</option>
             </select>
             <div style="display:flex; gap:1rem; justify-content:center;">
                 <button class="btn" onclick="confirmDmMoeda()" style="background:#10b981;"><i class="fa-solid fa-check"></i> Confirmar</button>
@@ -3276,6 +3323,7 @@
 
     <!-- Módulo Dashboard -->
     <div class="container module-container module-fullscreen" id="dashboardModule">
+        <div id="dashSemCotacao" class="aviso-cotacao" hidden></div>
         <div class="dash-shell">
             <div class="dash-hero-summary">
                 <div>
@@ -5081,9 +5129,10 @@
                         </button>` : ''}
                     </td>
                     <td>${c.comentarios||'—'}</td>
+                    <td>${c.moeda||'—'}</td>
                     <td style="text-align:center;">
                         <button class="btn secondary" style="padding:0.3rem 0.6rem;font-size:0.8rem;margin-right:4px;"
-                            onclick="editConta(${c.id},'${esc(c.descricao)}','${esc(c.agencia)}','${esc(c.conta)}','${esc(c.dados_acesso)}','${esc(c.senha)}','${esc(c.comentarios)}')" title="Editar">
+                            onclick="editConta(${c.id},'${esc(c.descricao)}','${esc(c.agencia)}','${esc(c.conta)}','${esc(c.dados_acesso)}','${esc(c.senha)}','${esc(c.comentarios)}','${esc(c.moeda)}')" title="Editar">
                             <i class="fa-solid fa-pen"></i>
                         </button>
                         <button class="btn" style="padding:0.3rem 0.6rem;font-size:0.8rem;background:var(--error);"
@@ -5117,7 +5166,8 @@
                 window.INVEST_TYPES_CACHE.map(i => `<option value="${i.descricao}" ${i.descricao===selectedVal?'selected':''}>${i.descricao}</option>`).join('');
         }
 
-        function editConta(id,desc,ag,cnt,ac,sen,obs){
+        function editConta(id,desc,ag,cnt,ac,sen,obs,moeda){
+            document.getElementById('cc_moeda').value=moeda||'';
             document.getElementById('cc_id').value=id;
             document.getElementById('cc_desc').value=desc;
             document.getElementById('cc_agencia').value=ag;
@@ -5148,7 +5198,8 @@
                 conta: document.getElementById('cc_conta').value,
                 dados_acesso: document.getElementById('cc_acesso').value,
                 senha: document.getElementById('cc_senha').value,
-                comentarios: document.getElementById('cc_obs').value
+                comentarios: document.getElementById('cc_obs').value,
+                moeda: document.getElementById('cc_moeda').value
             };
             const res = await fetch(id ? `/api/cad_contas/${id}` : '/api/cad_contas',{
                 method: id ? 'PUT' : 'POST',
@@ -6072,6 +6123,7 @@
             document.getElementById('dmHeaderAno').innerText = ano;
 
             refreshDmCategories();
+            avisoSemCotacao('dmSemCotacao', loadDespesasMensais);
 
             try {
                 const res = await fetch(`/api/despesas_mensais?mes=${mesValue}`, { signal: _dmLoadController.signal });
@@ -6114,7 +6166,7 @@
                     <td style="text-align:right;">${formatCurrency(d.valor_original)}</td>
                     <td style="text-align:center;">${d.moeda}</td>
                     <td style="text-align:center;">${cambioDisplay}</td>
-                    <td style="text-align:right;">€ ${formatCurrency(d.valor_eur)}</td>
+                    <td style="text-align:right;">${eurOuVazio(d.valor_eur)}</td>
                     <td style="text-align:right;">${usr1Display}</td>
                     <td style="text-align:right;">${usr2Display}</td>
                     <td style="text-align:center;">${diffBadge}</td>
@@ -6130,15 +6182,23 @@
                 </tr>`;
             });
             
-            let totalOriginal = 0, totalEur = 0, totalUsr1 = 0, totalUsr2 = 0, totalDiff = 0;
+            // Um subtotal por moeda: valores de moedas diferentes não se somam.
+            const porMoeda = {};
+            let totalEur = 0, semCotacao = false;
             data.forEach(d => {
                 if(d.receita === 1 || d.receita === true) return;
-                totalOriginal += parseFloat(d.valor_original) || 0;
+                const original = parseFloat(d.valor_original) || 0;
+                const u1 = parseFloat(d.usr1) || 0, u2 = parseFloat(d.usr2) || 0;
+                const t = porMoeda[d.moeda || '?'] ||= { original: 0, usr1: 0, usr2: 0, diff: 0 };
+                t.original += original;
+                t.usr1 += u1;
+                t.usr2 += u2;
+                t.diff += Math.abs(u1 + u2 - original);
                 totalEur += parseFloat(d.valor_eur) || 0;
-                totalUsr1 += parseFloat(d.usr1) || 0;
-                totalUsr2 += parseFloat(d.usr2) || 0;
-                totalDiff += Math.abs((parseFloat(d.usr1)||0) + (parseFloat(d.usr2)||0) - (parseFloat(d.valor_original)||0));
+                if(d.valor_eur === null && original) semCotacao = true;
             });
+            const subtotal = campo => Object.keys(porMoeda).sort()
+                .map(m => `${escHtml(m)} ${formatCurrency(porMoeda[m][campo])}`).join('<br>') || '0,00';
             
             const tr = document.createElement('tr');
             tr.style.background = 'rgba(30, 41, 59, 0.8)';
@@ -6146,13 +6206,13 @@
             tr.style.borderTop = '2px solid var(--primary)';
             tr.innerHTML = `
                 <td colspan="3" style="text-align:right;">SUBTOTAL:</td>
-                <td style="text-align:right;">${formatCurrency(totalOriginal)}</td>
+                <td style="text-align:right;">${subtotal('original')}</td>
                 <td></td>
                 <td></td>
-                <td style="text-align:right;">€ ${formatCurrency(totalEur)}</td>
-                <td style="text-align:right;">${formatCurrency(totalUsr1)}</td>
-                <td style="text-align:right;">${formatCurrency(totalUsr2)}</td>
-                <td style="text-align:center;">${formatCurrency(totalDiff)}</td>
+                <td style="text-align:right;">€ ${formatCurrency(totalEur)}${semCotacao ? '<br><small>incompleto</small>' : ''}</td>
+                <td style="text-align:right;">${subtotal('usr1')}</td>
+                <td style="text-align:right;">${subtotal('usr2')}</td>
+                <td style="text-align:center;">${subtotal('diff')}</td>
                 <td colspan="5"></td>
             `;
             tbody.appendChild(tr);
@@ -6501,8 +6561,9 @@
 
         function calcDmEur() {
             const v = parseFloat(document.getElementById('dm_valor_orig').value) || 0;
-            const c = parseFloat(document.getElementById('dm_cambio').value) || 1;
-            document.getElementById('dm_valor_eur').value = (v * c).toFixed(2);
+            const c = document.getElementById('dm_moeda').value === 'EUR' ? 1 : parseFloat(document.getElementById('dm_cambio').value);
+            // Sem câmbio, o equivalente em EUR fica vazio. Nunca se assume 1.
+            document.getElementById('dm_valor_eur').value = c ? (v * c).toFixed(2) : '';
         }
 
         async function updateDmCambio() {
@@ -6513,11 +6574,13 @@
                 calcDmEur();
                 return;
             }
+            document.getElementById('dm_cambio').value = '';
+            calcDmEur();
             try {
                 const res = await fetch(`/api/cotacao?from=${moeda}&to=EUR`);
                 if(res.ok) {
                     const data = await res.json();
-                    document.getElementById('dm_cambio').value = (data.cotacao || 1).toFixed(4);
+                    document.getElementById('dm_cambio').value = data.cotacao.toFixed(4);
                     calcDmEur();
                 }
             } catch(e) {
@@ -6550,8 +6613,8 @@
                 descricao: document.getElementById('dm_desc').value,
                 valor_original: parseFloat(document.getElementById('dm_valor_orig').value) || 0,
                 moeda: document.getElementById('dm_moeda').value,
-                cambio_eur: parseFloat(document.getElementById('dm_cambio').value) || 1,
-                valor_eur: parseFloat(document.getElementById('dm_valor_eur').value) || 0,
+                cambio_eur: numeroOuNull(document.getElementById('dm_cambio').value),
+                valor_eur: numeroOuNull(document.getElementById('dm_valor_eur').value),
                 usr1: usr1Num,
                 usr2: usr2Num,
                 diferenca_original: 0, 
@@ -6683,7 +6746,7 @@
                     <td>${d.descricao || ''}</td>
                     <td style="text-align:right;">${formatCurrency(d.valor_original)}</td>
                     <td style="text-align:center;">${d.moeda}</td>
-                    <td style="text-align:right;">€ ${formatCurrency(d.valor_eur)}</td>
+                    <td style="text-align:right;">${eurOuVazio(d.valor_eur)}</td>
                     <td>${d.categoria_final || '—'}</td>
                 </tr>
             `).join('');
@@ -6812,6 +6875,8 @@
             let totalBrl = 0;
             let totalEur = 0;
             let totalConvertidoEur = 0;
+            let outrasEmEur = 0;     // tudo o que não é BRL, já em EUR
+            let semCotacao = false;
             let sumCambio = 0;
             let countCambio = 0;
             
@@ -6824,6 +6889,8 @@
                 const cambio = parseFloat(d.cambio_eur) || 0;
                 
                 totalConvertidoEur += valorEur;
+                if(moeda !== 'BRL') outrasEmEur += valorEur;
+                if(d.valor_eur === null && valorOriginal) semCotacao = true;
                 
                 if(moeda === 'BRL') {
                     totalBrl += valorOriginal;
@@ -6836,20 +6903,22 @@
                 }
             });
             
-            let cambioUsado = countCambio > 0 ? (sumCambio / countCambio) : 1;
+            let cambioUsado = countCambio > 0 ? (sumCambio / countCambio) : null;
             
             const moedaConv = document.getElementById('dmMoedaConversao').value;
             let totalConvertido = 0;
             if(moedaConv === 'EUR') {
                 totalConvertido = totalConvertidoEur;
             } else {
-                totalConvertido = totalBrl + (totalEur * cambioUsado);
+                // cambio_eur converte BRL em EUR; no sentido contrário, divide-se.
+                totalConvertido = totalBrl + (cambioUsado ? outrasEmEur / cambioUsado : 0);
+                if(!cambioUsado && outrasEmEur) semCotacao = true;
             }
             
             document.getElementById('dmTotalBrl').innerText = formatCurrency(totalBrl, 'BRL');
             document.getElementById('dmTotalEur').innerText = formatCurrency(totalEur, 'EUR');
-            document.getElementById('dmTotalConvertido').innerText = formatCurrency(totalConvertido, moedaConv);
-            document.getElementById('dmCambio').innerText = cambioUsado.toFixed(4);
+            document.getElementById('dmTotalConvertido').innerText = formatCurrency(totalConvertido, moedaConv) + (semCotacao ? ' (incompleto)' : '');
+            document.getElementById('dmCambio').innerText = cambioUsado ? cambioUsado.toFixed(4) : '—';
             renderDmSummary();
         }
 
@@ -6945,8 +7014,8 @@
                     <td title="${d.descricao}">${d.descricao}</td>
                     <td style="text-align:right;">${formatCurrency(d.valor_original)}</td>
                     <td style="text-align:center;">${d.moeda}</td>
-                    <td style="text-align:center;">${d.cambio_eur}</td>
-                    <td style="text-align:right;">€ ${formatCurrency(d.valor_eur)}</td>
+                    <td style="text-align:center;">${d.cambio_eur ?? '—'}</td>
+                    <td style="text-align:right;">${eurOuVazio(d.valor_eur)}</td>
                     <td style="text-align:right;">${d.usr1 || '—'}</td>
                     <td style="text-align:right;">${d.usr2 || '—'}</td>
                     <td style="text-align:center;">${diffBadge}</td>
@@ -6988,8 +7057,8 @@
                 });
                 
                 let html = '';
-                let totalBrl = 0;
-                let totalEur = 0;
+                const totais = {};
+                const simbolo = m => m === 'EUR' ? '€' : (m === 'BRL' ? 'R$' : m);
                 const sortedKeys = Object.keys(sumMap).sort((a,b) => {
                     if(sumMap[a].tipo === 'Sem Tipo') return 1;
                     if(sumMap[b].tipo === 'Sem Tipo') return -1;
@@ -6998,9 +7067,8 @@
                 
                 sortedKeys.forEach(key => {
                     const s = sumMap[key];
-                    if (s.moeda === 'EUR') totalEur += s.total;
-                    else totalBrl += s.total;
-                    const moedaSimbolo = s.moeda === 'EUR' ? '€' : 'R$';
+                    totais[s.moeda] = (totais[s.moeda] || 0) + s.total;
+                    const moedaSimbolo = simbolo(s.moeda);
                     html += `<tr style="border-bottom:1px solid #334155;">
                         <td style="padding:10px;">${s.tipo} <span style="color:#94a3b8; font-size:0.85em;">(${s.moeda})</span></td>
                         <td style="padding:10px; text-align:right;">${moedaSimbolo} ${formatCurrency(s.usr1)}</td>
@@ -7014,7 +7082,8 @@
                 }
                 
                 document.getElementById('dmConsolidacaoBody').innerHTML = html;
-                document.getElementById('dmConsolidacaoTotal').innerHTML = `Total BRL: R$ ${formatCurrency(totalBrl)} &nbsp;|&nbsp; Total EUR: € ${formatCurrency(totalEur)}`;
+                document.getElementById('dmConsolidacaoTotal').innerHTML = Object.keys(totais).sort()
+                    .map(m => `Total ${m}: ${simbolo(m)} ${formatCurrency(totais[m])}`).join(' &nbsp;|&nbsp; ');
                 document.getElementById('dmConsolidacaoModal').style.display = 'block';
             } catch(e) {
                 console.error('Erro ao carregar consolidação:', e);
@@ -7084,8 +7153,9 @@
                 totalEur += r.valor_eur || 0;
                 totalBrl += r.valor_brl || 0;
             });
-            document.getElementById('rmTotalEur').innerText = '€ ' + formatCurrency(totalEur);
-            document.getElementById('rmTotalBrl').innerText = 'R$ ' + formatCurrency(totalBrl);
+            const falta = campo => data.some(r => r[campo] === null && r.valor_original) ? ' (incompleto)' : '';
+            document.getElementById('rmTotalEur').innerText = '€ ' + formatCurrency(totalEur) + falta('valor_eur');
+            document.getElementById('rmTotalBrl').innerText = 'R$ ' + formatCurrency(totalBrl) + falta('valor_brl');
         }
 
         function rmFiltersActive() {
@@ -7222,8 +7292,8 @@
                     <td style="text-align:right;">${formatCurrency(r.valor_original)}</td>
                     <td style="text-align:center;">${r.moeda_original||'—'}</td>
                     <td style="text-align:center;">${String(r.cotacao || '').replace('.', ',')}</td>
-                    <td style="text-align:right;">€ ${formatCurrency(r.valor_eur)}</td>
-                    <td style="text-align:right;">R$ ${formatCurrency(r.valor_brl)}</td>
+                    <td style="text-align:right;">${eurOuVazio(r.valor_eur)}</td>
+                    <td style="text-align:right;">${r.valor_brl === null ? '—' : `R$ ${formatCurrency(r.valor_brl)}`}</td>
                     <td>${r.conta_bancaria||'—'}</td>
                     <td>${r.comentarios||'—'}</td>
                     <td style="text-align:center;">
@@ -7273,8 +7343,7 @@
             const mesValue = document.getElementById('rmMesRef').value;
 
             // reset() reverte o campo Cotação para o valor fixo do HTML — repõe a cotação real buscada da API
-            const cotacaoPadrao = rmCotacaoAtual || 1;
-            document.getElementById('rm_cotacao').value = cotacaoPadrao.toFixed(4);
+            document.getElementById('rm_cotacao').value = rmCotacaoAtual ? rmCotacaoAtual.toFixed(4) : '';
 
             if(id) {
                 document.getElementById('rmFormTitle').innerText = 'Editar Receita';
@@ -7303,8 +7372,13 @@
 
         function calcRmEur() {
             const v = parseFloat(document.getElementById('rm_valor_orig').value) || 0;
-            const c = parseFloat(document.getElementById('rm_cotacao').value) || 1;
+            const c = parseFloat(document.getElementById('rm_cotacao').value) || null;
             const moeda = document.getElementById('rm_moeda').value;
+            if (!c) {  // sem cotação só se conhece o valor na própria moeda
+                document.getElementById('rm_valor_eur').value = moeda === 'EUR' ? v.toFixed(2) : '';
+                document.getElementById('rm_valor_brl').value = moeda === 'BRL' ? v.toFixed(2) : '';
+                return;
+            }
             let valorEur = v;
             if(moeda === 'BRL') valorEur = v * c;
             else if(moeda === 'USD') valorEur = v * c;
@@ -7332,9 +7406,9 @@
                 tipo_receita: document.getElementById('rm_tipo').value,
                 valor_original: parseFloat(document.getElementById('rm_valor_orig').value) || 0,
                 moeda_original: document.getElementById('rm_moeda').value,
-                cotacao: parseFloat(document.getElementById('rm_cotacao').value) || 1,
-                valor_eur: parseFloat(document.getElementById('rm_valor_eur').value) || 0,
-                valor_brl: parseFloat(document.getElementById('rm_valor_brl').value) || 0,
+                cotacao: numeroOuNull(document.getElementById('rm_cotacao').value),
+                valor_eur: numeroOuNull(document.getElementById('rm_valor_eur').value),
+                valor_brl: numeroOuNull(document.getElementById('rm_valor_brl').value),
                 conta_bancaria: document.getElementById('rm_conta').value,
                 comentarios: document.getElementById('rm_comments').value,
                 pagador_usr: document.getElementById('rm_pagador').value || null,
@@ -7511,6 +7585,7 @@
                     window._dashRate = { EUR_BRL: 6.0, BRL_EUR: 0.1667 };
                 }
             }
+            avisoSemCotacao('dashSemCotacao', loadDashboard);
             if (resetView) dashCurrentView = 'overview';
             await dashSetView(dashCurrentView, true);
         }
@@ -8742,6 +8817,10 @@
 
             rows.forEach(row => {
                 let show = true;
+                if (reviewSoPendentes) {
+                    const trx = parsedTransactions.find(t => t.id === row.getAttribute('data-id'));
+                    if (trx && !trxPendente(trx)) show = false;
+                }
                 inputs.forEach(inp => {
                     let val = inp.value.toLowerCase().trim();
                     if(!val) return;
@@ -8829,6 +8908,7 @@
             const tr = document.querySelector(`tr[data-id="${id}"]`);
             if(tr) tr.remove();
             calcTotals();
+            atualizarPainelCategorias();
         }
 
         function applyTrxAllUsr(usrNum, id) {
@@ -8874,6 +8954,11 @@
         async function saveDespesasMensais() {
             const btn = document.getElementById('saveMensaisBtn');
             const status = document.getElementById('saveMensaisStatus');
+            if (parsedTransactions.some(t => !t.moeda)) {
+                status.innerText = 'Indique a moeda dos lançamentos que faltam para poder salvar.';
+                status.style.color = 'var(--warning)';
+                return;
+            }
             btn.disabled = true;
             btn.innerText = 'Salvando...';
             
@@ -8920,6 +9005,8 @@
                         ? `Dados salvos com sucesso em Despesas Mensais. ${skipped} registro(s) duplicado(s) foram ignorados.`
                         : 'Dados salvos com sucesso em Despesas Mensais!';
                     status.style.color = 'var(--success)';
+                    registrarMedicao();
+                    parsedTransactions.forEach(t => { t.alreadySaved = true; });
                 } else {
                     const err = await res.json();
                     status.innerText = 'Erro ao salvar: ' + (err.error || 'Desconhecido');
@@ -8931,30 +9018,270 @@
             } finally {
                 btn.disabled = false;
                 btn.innerHTML = '<i class="fa-solid fa-floppy-disk"></i> Salvar Despesas Mensais';
+                atualizarPainelCategorias();
                 setTimeout(() => status.innerText = '', 5000);
             }
         }
 
         function calcTotals() {
-            let sumOrig = 0, sumEur = 0, sumPag1 = 0, sumPag2 = 0, sumDiff = 0;
-            const rows = tableBody.querySelectorAll('tr');
-            rows.forEach((row, i) => {
+            // Um subtotal por moeda: valores de moedas diferentes não se somam.
+            const porMoeda = {};
+            let sumEur = 0, semEur = false;
+            tableBody.querySelectorAll('tr').forEach(row => {
                 if(row.style.display === 'none') return;
-                
-                let trx = parsedTransactions.find(t => t.id === row.getAttribute('data-id'));
+                const trx = parsedTransactions.find(t => t.id === row.getAttribute('data-id'));
                 if(!trx) return;
-                
-                sumOrig += trx.valor_original;
-                sumEur += trx.valor_eur;
-                sumPag1 += trx.pag1;
-                sumPag2 += trx.pag2;
-                sumDiff += Math.abs(trx.valor_original - (trx.pag1 + trx.pag2));
+                const s = porMoeda[trx.moeda || '?'] ||= { orig: 0, p1: 0, p2: 0, diff: 0 };
+                s.orig += trx.valor_original;
+                s.p1 += trx.pag1;
+                s.p2 += trx.pag2;
+                s.diff += Math.abs(trx.valor_original - (trx.pag1 + trx.pag2));
+                if (trx.valor_eur === null || trx.valor_eur === undefined) semEur = true;
+                else sumEur += trx.valor_eur;
             });
-            document.getElementById('sumOrig').textContent = formatCurrency(sumOrig);
-            document.getElementById('sumEur').textContent = '€ ' + formatCurrency(sumEur);
-            document.getElementById('sumPag1').textContent = formatCurrency(sumPag1);
-            document.getElementById('sumPag2').textContent = formatCurrency(sumPag2);
-            document.getElementById('sumDiff').textContent = formatCurrency(sumDiff);
+            const moedas = Object.keys(porMoeda).sort();
+            const mostrar = (id, campo) => {
+                document.getElementById(id).innerHTML = moedas.length
+                    ? moedas.map(m => `${m} ${formatCurrency(porMoeda[m][campo])}`).join('<br>') : '0,00';
+            };
+            mostrar('sumOrig', 'orig');
+            mostrar('sumPag1', 'p1');
+            mostrar('sumPag2', 'p2');
+            mostrar('sumDiff', 'diff');
+            document.getElementById('sumEur').textContent = '€ ' + formatCurrency(sumEur) + (semEur ? ' (incompleto)' : '');
+        }
+
+        // ── Origem da categoria, sugestões e moeda ───────────────────────────
+        const NAO_CAT = 'Não Categorizado';
+        const MOEDAS = ['EUR','BRL','USD','GBP','CHF','CAD','AUD','JPY','CNY','ARS','MXN','PLN','SEK','NOK','DKK','CZK','HUF','ZAR','SGD'];
+        const ORIGENS = {
+            salvo:    { cor: '#10b981', nome: 'Já gravado' },
+            dono:     { cor: '#2dd4bf', nome: 'Seu histórico' },
+            escolha:  { cor: '#60a5fa', nome: 'Escolhido por você' },
+            sugestao: { cor: '#f5d77a', nome: 'Sugestão por confirmar' },
+            nenhuma:  { cor: '#64748b', nome: 'Sem sugestão' },
+        };
+        let reviewSoPendentes = false;
+        let reviewMedicaoId = null;
+        document.getElementById('cc_moeda').innerHTML = '<option value="">Não indicada</option>' + MOEDAS.map(m => `<option>${m}</option>`).join('');
+
+        function escHtml(s) {
+            return String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+        }
+
+        function numeroOuNull(v) {
+            const n = parseFloat(v);
+            return isNaN(n) ? null : n;
+        }
+
+        function eurOuVazio(v) {
+            return v === null || v === undefined ? '<span title="Sem cotação">—</span>' : `€ ${formatCurrency(v)}`;
+        }
+
+        function estadoCategoria(t) {
+            if (!t.categoria || t.categoria === NAO_CAT) return t.sugestao ? 'sugestao' : 'nenhuma';
+            if (t.mudou) return 'escolha';
+            return t.alreadySaved ? 'salvo' : 'dono';
+        }
+
+        function trxPendente(t) {
+            return !t.moeda || ['sugestao', 'nenhuma'].includes(estadoCategoria(t));
+        }
+
+        function opcoesCategoria(t) {
+            const lista = t.receita ? (window.DYNAMIC_RECEITAS || [])
+                : (window.DYNAMIC_CATEGORIES && window.DYNAMIC_CATEGORIES.length ? window.DYNAMIC_CATEGORIES : CATEGORIES);
+            // A categoria atual fica sempre na lista: sem isso, o navegador mostrava a primeira no lugar dela.
+            return [...new Set([NAO_CAT, ...lista, t.categoria || NAO_CAT])];
+        }
+
+        function htmlOrigem(t) {
+            const e = estadoCategoria(t);
+            if (e === 'sugestao') {
+                return `<div class="cat-sug"><span>Sugestão: <b>${escHtml(t.sugestao)}</b>?</span><button type="button" class="cat-btn" onclick="confirmarSugestao('${t.id}')">Confirmar</button></div>`;
+            }
+            return `<span class="cat-dot" style="--c:${ORIGENS[e].cor}">${e === 'nenhuma' ? 'Escolha a categoria' : ORIGENS[e].nome}</span>`;
+        }
+
+        function htmlMoeda(t) {
+            return `<select class="moeda-select ${t.moeda ? '' : 'falta'}" aria-label="Moeda de ${escHtml(t.descricao)}" onchange="definirMoeda(['${t.id}'], this.value)">
+                ${t.moeda ? '' : '<option value="" selected>Moeda?</option>'}
+                ${MOEDAS.map(m => `<option ${m === t.moeda ? 'selected' : ''}>${m}</option>`).join('')}</select>`;
+        }
+
+        function atualizarOrigem(t) {
+            const tr = document.querySelector(`#tableBody tr[data-id="${t.id}"]`);
+            if (!tr) return;
+            tr.querySelector('.col-origem').innerHTML = htmlOrigem(t);
+            tr.classList.toggle('cat-pendente', trxPendente(t));
+            atualizarPainelCategorias();
+        }
+
+        function confirmarSugestao(id) {
+            const t = parsedTransactions.find(x => x.id === id);
+            const sel = document.getElementById('cat_' + id);
+            if (t && t.sugestao && sel && sel.tomselect) sel.tomselect.setValue(t.sugestao);
+        }
+
+        function confirmarTodasSugestoes() {
+            parsedTransactions.filter(t => estadoCategoria(t) === 'sugestao').forEach(t => confirmarSugestao(t.id));
+        }
+
+        function filtrarPendentes(so) {
+            reviewSoPendentes = so;
+            applyFilters();
+            atualizarPainelCategorias();
+        }
+
+        function contaDoExtrato() {
+            const nome = document.getElementById('uploadContaBancaria').value;
+            const iguais = nome ? (window.CONTAS_CACHE || []).filter(c => c.descricao === nome) : [];
+            return iguais.length === 1 ? iguais[0] : null;
+        }
+
+        function atualizarPainelCategorias() {
+            const painel = document.getElementById('catPanel');
+            const total = parsedTransactions.length;
+            painel.style.display = total ? '' : 'none';
+            const n = {};
+            parsedTransactions.forEach(t => { const e = estadoCategoria(t); n[e] = (n[e] || 0) + 1; });
+            const semMoeda = parsedTransactions.filter(t => !t.moeda).length;
+            const semCotacao = parsedTransactions.filter(t => t.moeda && t.valor_eur === null).length;
+            const pendentes = parsedTransactions.filter(trxPendente).length;
+            const usados = Object.keys(ORIGENS).filter(k => n[k]);
+            const texto = n.sugestao ? 'Confirme as sugestões ou escolha outra categoria. O que você escolher será lembrado.'
+                : n.nenhuma ? 'Escolha a categoria dos restantes, ou salve assim e ficam como Não Categorizado.' : 'Tudo categorizado.';
+            const conta = contaDoExtrato();
+            painel.innerHTML = `
+                <div class="cat-panel-top">
+                    <div><strong>${total - (n.sugestao || 0) - (n.nenhuma || 0)} de ${total} lançamentos categorizados</strong><small>${texto}</small></div>
+                    ${n.sugestao ? `<button type="button" class="cat-btn cheio" onclick="confirmarTodasSugestoes()">Confirmar ${n.sugestao} ${n.sugestao > 1 ? 'sugestões' : 'sugestão'}</button>` : ''}
+                </div>
+                <div class="cat-bar">${usados.map(k => `<i style="flex:${n[k]} 0 0;background:${ORIGENS[k].cor}"></i>`).join('')}</div>
+                <div class="cat-key">${usados.map(k => `<span class="cat-dot" style="--c:${ORIGENS[k].cor}">${ORIGENS[k].nome}: ${n[k]}</span>`).join('')}</div>
+                ${semMoeda ? `<div class="cat-moeda"><span>${semMoeda > 1 ? `${semMoeda} lançamentos sem moeda identificada` : '1 lançamento sem moeda identificada'}. Qual é a moeda?</span>
+                    <button type="button" class="cat-btn" onclick="definirMoedaEmFalta('EUR')">EUR</button>
+                    <button type="button" class="cat-btn" onclick="definirMoedaEmFalta('BRL')">BRL</button>
+                    <select class="moeda-select" aria-label="Outra moeda" onchange="definirMoedaEmFalta(this.value)"><option value="">Outra</option>${MOEDAS.slice(2).map(m => `<option>${m}</option>`).join('')}</select>
+                    ${conta ? `<label><input type="checkbox" id="lembrarMoeda" checked> Lembrar para a conta ${escHtml(conta.descricao)}</label>` : ''}</div>` : ''}
+                ${semCotacao ? `<div class="cat-moeda">Sem cotação para ${semCotacao} ${semCotacao > 1 ? 'lançamentos' : 'lançamento'}: o valor é salvo na moeda original e o equivalente em EUR pode ser recalculado em Despesas Mensais.</div>` : ''}
+                <div class="cat-filtros">
+                    <button type="button" class="cat-btn neutro" aria-pressed="${!reviewSoPendentes}" onclick="filtrarPendentes(false)">Todos (${total})</button>
+                    <button type="button" class="cat-btn neutro" aria-pressed="${reviewSoPendentes}" onclick="filtrarPendentes(true)">Precisam de você (${pendentes})</button>
+                </div>`;
+            document.getElementById('saveMensaisBtn').disabled = semMoeda > 0;
+        }
+
+        async function definirMoedaEmFalta(moeda) {
+            if (!moeda) return;
+            const conta = contaDoExtrato();
+            const lembrar = document.getElementById('lembrarMoeda');
+            if (conta && lembrar && lembrar.checked) {
+                fetch(`/api/cad_contas/${conta.id}/moeda`, {
+                    method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ moeda })
+                }).then(r => { if (r.ok) conta.moeda = moeda; }).catch(() => {});
+            }
+            await definirMoeda(parsedTransactions.filter(t => !t.moeda).map(t => t.id), moeda);
+        }
+
+        async function definirMoeda(ids, moeda) {
+            if (!moeda) return;
+            const alvo = parsedTransactions.filter(t => ids.includes(t.id));
+            alvo.forEach(t => Object.assign(t, { moeda, cambio: null, valor_eur: null, alreadySaved: false }));
+            try {
+                const res = await fetch('/extratos/cotacoes', {
+                    method: 'POST', headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify({ itens: alvo.map(t => ({ data: t.data, moeda })) })
+                });
+                if (res.ok) (await res.json()).cotacoes.forEach((c, i) => {
+                    if (c === null || alvo[i].moeda !== moeda) return;
+                    alvo[i].cambio = c;
+                    alvo[i].valor_eur = Math.round(alvo[i].valor_original * c * 100) / 100;
+                });
+            } catch(e) { console.error('Cotação indisponível:', e); }
+            guardarEdicoesDaRevisao();
+            await marcarJaGravados(alvo);
+            renderReviewRows();
+        }
+
+        // O que o usuário já escreveu nas linhas passa para os dados antes de redesenhar a tabela.
+        function guardarEdicoesDaRevisao() {
+            parsedTransactions.forEach(t => {
+                const v = p => document.getElementById(p + t.id);
+                if (!v('per_')) return;
+                t.periodo = periodoToYM(v('per_').value) || t.periodo;
+                t.conta_bancaria = v('cta_').value;
+                t.comentarios = v('com_').value;
+            });
+        }
+
+        async function marcarJaGravados(lista) {
+            const defaultConta = document.getElementById('uploadContaBancaria').value;
+            try {
+                const res = await fetch('/api/despesas_mensais/check_duplicates', {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify({ candidates: lista.map(trx => ({
+                        data: trx.data,
+                        descricao: trx.descricao,
+                        valor_original: trx.valor_original,
+                        moeda: trx.moeda,
+                        conta_bancaria: trx.conta_bancaria ?? defaultConta ?? ''
+                    })) })
+                });
+                if (!res.ok) return;
+                const { matches } = await res.json();
+                Object.entries(matches || {}).forEach(([idx, saved]) => {
+                    const trx = lista[parseInt(idx)];
+                    if (!trx) return;
+                    trx.alreadySaved = true;
+                    const u1 = parseFloat(saved.usr1);
+                    const u2 = parseFloat(saved.usr2);
+                    if (!isNaN(u1)) trx.pag1 = u1;
+                    if (!isNaN(u2)) trx.pag2 = u2;
+                    if (saved.categoria_final && !trx.mudou) trx.categoria = saved.categoria_final;
+                    trx.receita = !!saved.receita;
+                    trx.comentarios = saved.comentarios || '';
+                    if (saved.conta_bancaria) trx.conta_bancaria = saved.conta_bancaria;
+                });
+            } catch(e) { console.error('check_duplicates falhou:', e); }
+        }
+
+        function registrarMedicao() {
+            if (!reviewMedicaoId) return;
+            const n = { confirmadas: 0, corrigidas: 0, nao_categorizadas: 0 };
+            parsedTransactions.filter(t => !t.alreadySaved).forEach(t => {
+                const i = t.inicial || {};
+                const proposta = i.sugestao || (i.origem !== 'nenhuma' ? i.categoria : null);
+                if (!t.categoria || t.categoria === NAO_CAT) n.nao_categorizadas++;
+                else if (proposta && t.categoria !== proposta) n.corrigidas++;
+                else if (i.sugestao) n.confirmadas++;
+            });
+            fetch(`/extratos/medicoes/${reviewMedicaoId}`, {
+                method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(n)
+            }).catch(() => {});
+        }
+
+        // Os totais em EUR ignoram lançamentos sem cotação: avisa e deixa recalcular.
+        async function avisoSemCotacao(id, recarregar) {
+            const el = document.getElementById(id);
+            try {
+                const res = await fetch('/api/despesas_mensais/sem_cotacao');
+                const total = res.ok ? (await res.json()).total : 0;
+                el.hidden = !total;
+                if (!total) return;
+                el.innerHTML = `<span>${total} ${total > 1 ? 'lançamentos' : 'lançamento'} sem cotação: os totais em EUR estão incompletos.</span><button type="button" class="cat-btn">Recalcular</button>`;
+                const btn = el.querySelector('button');
+                btn.onclick = async () => {
+                    btn.disabled = true;
+                    btn.textContent = 'Recalculando...';
+                    const r = await fetch('/api/despesas_mensais/recalcular_eur', { method: 'POST' }).then(x => x.ok ? x.json() : null).catch(() => null);
+                    if (r && r.atualizados) return recarregar();
+                    btn.disabled = false;
+                    btn.textContent = 'Recalcular';
+                    el.querySelector('span').textContent = 'A cotação continua indisponível. Tente mais tarde.';
+                };
+            } catch(e) { el.hidden = true; }
         }
 
         async function showReviewScreen() {
@@ -8996,48 +9323,29 @@
             } catch(e) {}
 
             // Verificar duplicidade contra Despesas Mensais já salvas
-            try {
-                const candidates = parsedTransactions.map(trx => ({
-                    data: trx.data,
-                    descricao: trx.descricao,
-                    valor_original: trx.valor_original,
-                    moeda: trx.moeda,
-                    conta_bancaria: defaultConta || ''
-                }));
-                const dupRes = await fetch('/api/despesas_mensais/check_duplicates', {
-                    method: 'POST',
-                    headers: {'Content-Type': 'application/json'},
-                    body: JSON.stringify({ candidates })
-                });
-                if (dupRes.ok) {
-                    const { matches } = await dupRes.json();
-                    Object.entries(matches || {}).forEach(([idx, saved]) => {
-                        const trx = parsedTransactions[parseInt(idx)];
-                        if (!trx) return;
-                        trx.alreadySaved = true;
-                        const u1 = parseFloat(saved.usr1);
-                        const u2 = parseFloat(saved.usr2);
-                        if (!isNaN(u1)) trx.pag1 = u1;
-                        if (!isNaN(u2)) trx.pag2 = u2;
-                        if (saved.categoria_final) trx.categoria = saved.categoria_final;
-                        trx.receita = !!saved.receita;
-                        trx.comentarios = saved.comentarios || '';
-                        if (saved.conta_bancaria) trx.conta_bancaria = saved.conta_bancaria;
-                    });
-                }
-            } catch(e) { console.error('check_duplicates falhou:', e); }
+            await marcarJaGravados(parsedTransactions);
 
             // Pré-preencher pag1 e pag2 com valores padrão se ainda não definidos (não sobrescreve duplicatas)
             parsedTransactions.forEach(trx => {
                 if(trx.alreadySaved) return;
-                if(trx.pag1 === undefined || trx.pag1 === null || trx.pag1 === 0) {
-                    trx.pag1 = usr1Default ? trx.valor_original : trx.valor_original;
+                if(trx.pag1 === undefined || trx.pag1 === null) {
+                    trx.pag1 = trx.valor_original;
                 }
-                if(trx.pag2 === undefined || trx.pag2 === null || trx.pag2 === 0) {
-                    trx.pag2 = usr2Default ? 0 : 0;
+                if(trx.pag2 === undefined || trx.pag2 === null) {
+                    trx.pag2 = 0;
                 }
             });
             
+            renderReviewRows();
+
+            reviewLoadingEl.style.display = 'none';
+            reviewTableContainerEl.style.display = '';
+        }
+
+        function renderReviewRows() {
+            const defaultConta = document.getElementById('uploadContaBancaria').value;
+            const container = document.getElementById('reviewTableContainer');
+            const { scrollTop, scrollLeft } = container;
             tableBody.innerHTML = '';
             ensureReviewScrollLock();
             const currentMonth = new Date().toISOString().substring(0, 7);
@@ -9048,23 +9356,20 @@
                 const badgeClass = trx.is_debit ? 'val-badge debit' : 'val-badge';
 
                 const isReceita = !!(trx.receita);
-                const baseCatOptions = isReceita
-                    ? (window.DYNAMIC_RECEITAS && window.DYNAMIC_RECEITAS.length > 0 ? window.DYNAMIC_RECEITAS : [])
-                    : (window.DYNAMIC_CATEGORIES && window.DYNAMIC_CATEGORIES.length > 0 ? window.DYNAMIC_CATEGORIES : CATEGORIES);
-                const catOptions = isReceita
-                    ? baseCatOptions
-                    : (baseCatOptions.includes('Não Categorizado') ? baseCatOptions : ['Não Categorizado', ...baseCatOptions]);
-                const selectedCat = trx.categoria || 'Não Categorizado';
+                const selectedCat = trx.categoria || NAO_CAT;
+                if (trxPendente(trx)) tr.classList.add('cat-pendente');
 
                 tr.innerHTML = `
                     <td class="review-del-col" style="text-align:center;"><button type="button" class="review-del-btn" title="Excluir linha" onclick="removeReviewRow('${trx.id}')"><i class="fa-solid fa-trash"></i></button></td>
                     <td style="text-align:center;"><input type="checkbox" id="rec_${trx.id}" ${isReceita ? 'checked' : ''} onchange="updateCatDropdown('${trx.id}')"></td>
+                    <td class="col-historico" style="min-width: 260px; max-width: 420px; white-space: normal; word-break: break-word; line-height: 1.3;" title="${escHtml(trx.descricao)}">${escHtml(trx.descricao)}</td>
                     <td class="col-categoria">
                         <select id="cat_${trx.id}" style="width: 200px;">
-                            ${catOptions.map(c => `<option value="${c}" ${selectedCat === c ? 'selected' : ''}>${c}</option>`).join('')}
+                            ${opcoesCategoria(trx).map(c => `<option value="${escHtml(c)}" ${selectedCat === c ? 'selected' : ''}>${escHtml(c)}</option>`).join('')}
                         </select>
                     </td>
-                    <td class="col-data">${trx.data}</td>
+                    <td class="col-origem" style="min-width: 210px;">${htmlOrigem(trx)}</td>
+                    <td class="col-data">${trx.data || '—'}</td>
                     <td>
                         <div class="period-field">
                             <input type="text" inputmode="numeric" maxlength="7" placeholder="MM/AAAA" class="review-period-input" id="per_${trx.id}" value="${periodoToBR(trx.periodo || currentMonth)}" oninput="maskPeriodo(this)">
@@ -9072,17 +9377,12 @@
                             <input type="month" class="period-hidden-picker" id="perpick_${trx.id}" value="${trx.periodo || currentMonth}" onchange="syncPeriodFromPicker('${trx.id}')" tabindex="-1" aria-hidden="true">
                         </div>
                     </td>
-                    <td class="col-historico" style="min-width: 320px; max-width: 420px; white-space: normal; word-break: break-word; line-height: 1.3;" title="${trx.descricao}">${trx.descricao}</td>
-                    <td>
+                    <td style="white-space:nowrap;">
                         <span class="${badgeClass}">${formatCurrency(trx.valor_original)}</span>
-                        <span class="currency-badge">${trx.moeda}</span>
+                        ${htmlMoeda(trx)}
                     </td>
-                    <td>${trx.cambio !== 1 ? formatCurrency(trx.cambio) : '-'}</td>
-                    <td>
-                        <span class="${badgeClass}">
-                            € ${formatCurrency(trx.valor_eur)}
-                        </span>
-                    </td>
+                    <td>${trx.cambio && trx.moeda !== 'EUR' ? trx.cambio.toLocaleString('pt-BR', {maximumFractionDigits: 4}) : '—'}</td>
+                    <td>${!trx.moeda || trx.moeda === 'EUR' ? '—' : (trx.valor_eur === null ? 'Sem cotação' : `<span class="${badgeClass}">€ ${formatCurrency(trx.valor_eur)}</span>`)}</td>
                     <td class="review-share-cell">
                         <input type="text" class="val-input pag1-input" id="p1_${trx.id}" value="${formatCurrency(trx.pag1)}">
                         <button onclick="applyTrxAllUsr(1, '${trx.id}')" style="position:absolute;right:2px;top:2px;padding:2px 4px;font-size:0.6rem;background:var(--primary);border:none;border-radius:4px;cursor:pointer;color:white;">100%</button>
@@ -9096,10 +9396,10 @@
                     <td>
                         <select id="cta_${trx.id}" style="width: 150px;">
                             <option value="">—</option>
-                            ${(window.CONTAS_CACHE||[]).map(c => `<option value="${c.descricao}" ${c.descricao===(trx.conta_bancaria||defaultConta)?'selected':''}>${c.descricao}</option>`).join('')}
+                            ${(window.CONTAS_CACHE||[]).map(c => `<option value="${escHtml(c.descricao)}" ${c.descricao===(trx.conta_bancaria??defaultConta)?'selected':''}>${escHtml(c.descricao)}</option>`).join('')}
                         </select>
                     </td>
-                    <td><input type="text" id="com_${trx.id}" class="auth-input" style="width:150px;padding:4px;font-size:0.8rem;" placeholder="..." value="${(trx.comentarios||'').replace(/"/g,'&quot;')}"></td>
+                    <td><input type="text" id="com_${trx.id}" class="auth-input" style="width:150px;padding:4px;font-size:0.8rem;" placeholder="..." value="${escHtml(trx.comentarios)}"></td>
                 `;
                 tableBody.appendChild(tr);
 
@@ -9109,8 +9409,10 @@
                     create: false,
                     sortField: { field: "text", direction: "asc" },
                     onChange: function(val) {
-                        trx.categoria = val;
-                        if(val !== 'Não Categorizado') saveCategoryRule(trx.descricao, val, trx.userId);
+                        trx.categoria = val || NAO_CAT;
+                        trx.mudou = true;
+                        if(trx.categoria !== NAO_CAT) saveCategoryRule(trx.descricao, trx.categoria);
+                        atualizarOrigem(trx);
                     }
                 });
 
@@ -9127,10 +9429,10 @@
                     calcTotals();
                 });
             });
-            calcTotals();
-
-            reviewLoadingEl.style.display = 'none';
-            reviewTableContainerEl.style.display = '';
+            applyFilters();
+            atualizarPainelCategorias();
+            container.scrollTop = scrollTop;
+            container.scrollLeft = scrollLeft;
         }
 
         // Impede que o browser role a tabela de revisão para a esquerda ao focar
@@ -9162,14 +9464,20 @@
             const sel = document.getElementById(`cat_${id}`);
             if(!sel || !sel.tomselect) return;
             
-            const options = isRec ? (window.DYNAMIC_RECEITAS || []) : (window.DYNAMIC_CATEGORIES || CATEGORIES);
+            // A categoria e a sugestão eram do outro tipo (despesa ou receita): volta a Não Categorizado.
+            const trx = parsedTransactions.find(t => t.id === id);
+            Object.assign(trx, { receita: isRec, categoria: NAO_CAT, sugestao: null, origem: 'nenhuma', mudou: true });
+            sel.tomselect.clear(true);
             sel.tomselect.clearOptions();
-            sel.tomselect.addOptions(options.map(o => ({value: o, text: o})));
+            sel.tomselect.addOptions(opcoesCategoria(trx).map(o => ({value: o, text: o})));
+            sel.tomselect.setValue(NAO_CAT, true);
+            atualizarOrigem(trx);
         }
 
         uploadBtn.addEventListener('click', () => {
             const formData = new FormData();
             selectedFiles.forEach(f => formData.append('files[]', f));
+            formData.append('conta_bancaria', document.getElementById('uploadContaBancaria').value);
 
             uploadBtn.disabled = true;
             loader.style.display = 'inline-block';
@@ -9181,6 +9489,8 @@
                 const res = await r.json();
                 if (r.ok && res.transactions && res.transactions.length > 0) {
                     parsedTransactions = res.transactions;
+                    reviewMedicaoId = res.medicao_id;
+                    parsedTransactions.forEach(t => { t.inicial = { categoria: t.categoria, origem: t.origem, sugestao: t.sugestao }; });
                     updateConfidenceBanner(res);
                     showReviewScreen();
                 } else {
@@ -9246,6 +9556,8 @@
             selectedFiles = [];
             fileList.innerHTML = '';
             tableBody.innerHTML = '';
+            reviewSoPendentes = false;
+            document.getElementById('catPanel').style.display = 'none';
             const banner = document.getElementById('confidenceBanner');
             if (banner) banner.style.display = 'none';
             uploadBtn.disabled = false;
@@ -9260,18 +9572,14 @@
             window.scrollTo(0, 0);
         }
 
-        function saveCategoryRule(description, category, id) {
+        function saveCategoryRule(description, category) {
             fetch('/save_category', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ description, category })
             }).then(r => {
-                if(r.ok) {
-                    const ind = document.getElementById(`ind_${id}`);
-                    ind.classList.add('show');
-                    setTimeout(() => ind.classList.remove('show'), 2000);
-                }
-            });
+                if(!r.ok) console.error('A categoria não foi memorizada:', r.status);
+            }).catch(e => console.error('A categoria não foi memorizada:', e));
         }
 
         exportBtn.addEventListener('click', () => {
@@ -9829,7 +10137,8 @@
         function renderReservasTotalConsolidado(total) {
             if (!total) return;
             const cls = v => (v || 0) >= 0 ? 'val-badge' : 'val-badge debit';
-            document.getElementById('rvTotalConsolidado').innerText = formatCurrency(total.valor_atual, total.moeda);
+            document.getElementById('rvTotalConsolidado').innerText = formatCurrency(total.valor_atual, total.moeda)
+                + (total.incompleto ? ' (incompleto: falta cotação)' : '');
             document.getElementById('rvTotalPnl').innerHTML =
                 `P&amp;L: <span class="${cls(total.pnl_total)}">${formatCurrency(total.pnl_total, total.moeda)}</span>
                  (<span class="${cls(total.pct_rentabilidade)}">${(total.pct_rentabilidade || 0).toFixed(2)}%</span>)`;
@@ -9997,7 +10306,7 @@
             if(res.ok) {
                 cancelEditReservaPosicao();
                 loadReservas();
-            }
+            } else alert((await res.json().catch(() => ({}))).error || 'Não foi possível salvar.');
         }
 
         function editReservaPosicao(id) {
@@ -10083,7 +10392,7 @@
                 delete rvHistorico[posId];
                 closeReservaMensalPanel();
                 loadReservas();
-            }
+            } else alert((await res.json().catch(() => ({}))).error || 'Não foi possível salvar.');
         }
 
         async function uploadReservasFile(input) {
@@ -11696,5 +12005,25 @@
         }
 
     </script>
+
+    <!-- SID: chat do agente -->
+    <button type="button" id="sidAbrir" class="sid-abrir" aria-label="Abrir a SID" aria-expanded="false" aria-controls="sidPainel">
+        <img src="{{ url_for('static', filename='img/sid.jpg') }}" alt="" width="64" height="64">
+    </button>
+    <section id="sidPainel" class="sid-painel" role="dialog" aria-label="Conversa com a SID">
+        <header class="sid-topo">
+            <img src="{{ url_for('static', filename='img/sid.jpg') }}" alt="" width="42" height="42">
+            <div><strong>SID</strong><small>Extratos e correções em massa</small></div>
+            <button type="button" id="sidFechar" class="sid-fechar" aria-label="Fechar"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+        </header>
+        <div id="sidConversa" class="sid-conversa" role="log" aria-live="polite"></div>
+        <div class="sid-escrever">
+            <button type="button" id="sidAnexar" class="sid-anexar" aria-label="Anexar extrato"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 11.5l-8.6 8.6a5.5 5.5 0 0 1-7.8-7.8l8.6-8.6a3.7 3.7 0 0 1 5.2 5.2l-8.6 8.6a1.8 1.8 0 0 1-2.6-2.6l7.9-7.9"/></svg></button>
+            <input type="file" id="sidArquivo" multiple accept=".pdf,.csv,.xls,.xlsx,.xml" hidden>
+            <textarea id="sidTexto" rows="1" maxlength="1000" placeholder="Peça uma correção" aria-label="Mensagem para a SID"></textarea>
+            <button type="button" id="sidEnviar" class="sid-enviar" aria-label="Enviar"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7"/></svg></button>
+        </div>
+    </section>
+    <script src="{{ url_for('static', filename='js/sid.js') }}?v=1"></script>
 </body>
 </html>

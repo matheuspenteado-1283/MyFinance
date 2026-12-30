@@ -22,3 +22,7 @@ services:
         sync: false
       - key: DEEPSEEK_API_KEY
         sync: false
+      - key: HERMES_URL
+        sync: false
+      - key: HERMES_API_KEY
+        sync: false

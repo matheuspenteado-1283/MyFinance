@@ -13,7 +13,7 @@ from .db import (
     update_budget_item, delete_budget_item, delete_budget_year, bulk_replace_budget,
     get_budget_import_audit, get_comparativo, MONTHS
 )
-from config import allowed_file
+from config import allowed_file, caminho_upload
 
 UPLOAD_FOLDER = '/tmp/budget_uploads'
 os.makedirs(UPLOAD_FOLDER, exist_ok=True)
@@ -252,7 +252,7 @@ def api_upload_budget():
     if not allowed_file(filename) or file_ext not in {'csv', 'xls', 'xlsx'}:
         return jsonify({'error': 'Formato inválido. Use .xlsx ou .csv'}), 400
 
-    filepath = os.path.join(UPLOAD_FOLDER, filename)
+    filepath = caminho_upload(UPLOAD_FOLDER, filename)
     file.save(filepath)
 
     try:

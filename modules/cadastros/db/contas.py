@@ -16,6 +16,8 @@ def init_tables():
         )
     ''')
     conn.commit()
+    conn.execute('ALTER TABLE cad_contas ADD COLUMN IF NOT EXISTS moeda TEXT')
+    conn.commit()
     try:
         conn.execute('ALTER TABLE cad_contas ADD COLUMN user_email TEXT')
         conn.commit()
@@ -33,11 +35,11 @@ def get_all_contas(user_email):
     return [dict(r) for r in rows]
 
 
-def add_conta(user_email, descricao, agencia, conta, dados_acesso, senha, comentarios):
+def add_conta(user_email, descricao, agencia, conta, dados_acesso, senha, comentarios, moeda=None):
     conn = get_connection()
     conn.execute(
-        'INSERT INTO cad_contas (user_email, descricao, agencia, conta, dados_acesso, senha, comentarios) VALUES (%s,%s,%s,%s,%s,%s,%s)',
-        (user_email, descricao, agencia, conta, dados_acesso, senha, comentarios),
+        'INSERT INTO cad_contas (user_email, descricao, agencia, conta, dados_acesso, senha, comentarios, moeda) VALUES (%s,%s,%s,%s,%s,%s,%s,%s)',
+        (user_email, descricao, agencia, conta, dados_acesso, senha, comentarios, moeda),
     )
     conn.commit()
     conn.close()
@@ -74,3 +76,25 @@ def get_senha_conta(user_email, c_id):
     ).fetchone()
     conn.close()
     return row['senha'] if row else ''
+
+
+def set_moeda_conta(user_email, c_id, moeda) -> bool:
+    conn = get_connection()
+    row = conn.execute(
+        'UPDATE cad_contas SET moeda=%s WHERE id=%s AND user_email=%s RETURNING id',
+        (moeda, c_id, user_email)).fetchone()
+    conn.commit()
+    conn.close()
+    return row is not None
+
+
+def get_moeda_conta(user_email, descricao):
+    """Moeda registada na conta, ou None. Contas homónimas com moedas diferentes não decidem."""
+    if not descricao:
+        return None
+    conn = get_connection()
+    rows = conn.execute(
+        'SELECT DISTINCT moeda FROM cad_contas WHERE user_email=%s AND descricao=%s AND moeda IS NOT NULL',
+        (user_email, descricao)).fetchall()
+    conn.close()
+    return rows[0]['moeda'] if len(rows) == 1 else None

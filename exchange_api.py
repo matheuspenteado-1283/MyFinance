@@ -1,48 +1,89 @@
-import requests
 import datetime
+import re
+import time
 
-# Cache em memória para não martelar a API à toa durante o mesmo processamento.
-# Formato: { "YYY-MM-DD_CURRENCY": rate_float }
+import requests
+
+# Cache em memória para não repetir pedidos durante o mesmo processamento.
+# Formato: { "YYYY-MM-DD_DE_PARA": cotacao }
 _rate_cache = {}
 
-def get_exchange_rate(date_str: str, from_currency: str, to_currency: str = "EUR") -> float:
-    """
-    Busca a cotação histórica na data especificada.
-    date_str deve ser no formato YYYY-MM-DD.
-    """
-    from_currency = from_currency.upper().strip()
-    to_currency = to_currency.upper().strip()
-    
-    if from_currency == to_currency:
-        return 1.0
-        
-    cache_key = f"{date_str}_{from_currency}_{to_currency}"
-    if cache_key in _rate_cache:
-        return _rate_cache[cache_key]
-        
-    # Validar se a data é futura, a API pode quebrar, entao usamos a data atual se for
+# Depois de uma falha de rede, não se volta a tentar durante este tempo. Sem isto, um
+# extrato de 100 linhas com o serviço em baixo esgotava o limite de 120 s do servidor.
+_PAUSA_APOS_FALHA = 60
+_fora_ate = 0.0
+
+
+class CotacaoIndisponivel(Exception):
+    """Não há cotação para a data e a moeda pedidas. Nunca se assume 1,0."""
+
+
+def limpar_estado():
+    global _fora_ate
+    _rate_cache.clear()
+    _fora_ate = 0.0
+
+
+def _data_iso(data):
+    s = str(data or '').strip()
+    if s == 'latest':
+        return s
+    m = re.match(r'^(\d{2})/(\d{2})/(\d{4})', s)
+    if m:
+        s = f'{m.group(3)}-{m.group(2)}-{m.group(1)}'
     try:
-        if date_str != "latest":
-            dt = datetime.datetime.strptime(date_str, "%Y-%m-%d")
-            if dt.date() > datetime.date.today():
-                date_str = "latest"
+        dia = datetime.datetime.strptime(s[:10], '%Y-%m-%d').date()
     except ValueError:
-        return 1.0 # Em caso de erro de data, evitamos travar o processo
+        raise CotacaoIndisponivel(f'Data inválida para a cotação: {data!r}')
+    return 'latest' if dia > datetime.date.today() else dia.isoformat()
 
-    url = f"https://api.frankfurter.app/{date_str}?from={from_currency}&to={to_currency}"
-    last_err = None
-    for attempt in range(3):
+
+def get_exchange_rate(date_str: str, from_currency: str, to_currency: str = 'EUR') -> float:
+    """Cotação histórica na data indicada (YYYY-MM-DD, DD/MM/YYYY ou 'latest').
+
+    Lança CotacaoIndisponivel quando não a consegue obter.
+    """
+    global _fora_ate
+    de = (from_currency or '').upper().strip()
+    para = (to_currency or '').upper().strip()
+    if not de or not para:
+        raise CotacaoIndisponivel('Moeda não indicada')
+    if de == para:
+        return 1.0
+
+    data = _data_iso(date_str)
+    chave = f'{data}_{de}_{para}'
+    if chave in _rate_cache:
+        return _rate_cache[chave]
+    if time.monotonic() < _fora_ate:
+        raise CotacaoIndisponivel('Serviço de cotação indisponível')
+
+    url = f'https://api.frankfurter.app/{data}?from={de}&to={para}'
+    erro = None
+    for _tentativa in range(3):
         try:
-            response = requests.get(url, timeout=8)
-            response.raise_for_status()
-            data = response.json()
-            if "rates" in data and to_currency in data["rates"]:
-                rate = float(data["rates"][to_currency])
-                _rate_cache[cache_key] = rate
-                return rate
-            break  # resposta válida mas sem a moeda pedida — não adianta repetir
+            resposta = requests.get(url, timeout=8)
+            if 400 <= resposta.status_code < 500 and resposta.status_code != 429:
+                # O serviço respondeu: esta moeda ou data não existe. As outras continuam a valer.
+                raise CotacaoIndisponivel(f'Sem cotação de {de} para {para} em {data}')
+            resposta.raise_for_status()
+            cotacao = (resposta.json().get('rates') or {}).get(para)
+            if not cotacao:
+                raise CotacaoIndisponivel(f'Sem cotação de {de} para {para} em {data}')
+            _rate_cache[chave] = float(cotacao)
+            return _rate_cache[chave]
+        except CotacaoIndisponivel:
+            raise
         except Exception as e:
-            last_err = e
+            erro = e
 
-    print(f"Erro ao buscar cotação de {from_currency} na data {date_str}: {last_err}")
-    return 1.0 # Fallback se falhar após as tentativas
+    _fora_ate = time.monotonic() + _PAUSA_APOS_FALHA
+    print(f'Erro ao buscar cotação de {de} na data {data}: {erro}')
+    raise CotacaoIndisponivel('Serviço de cotação indisponível')
+
+
+def cotacao_ou_none(date_str: str, from_currency: str, to_currency: str = 'EUR'):
+    try:
+        return get_exchange_rate(date_str, from_currency, to_currency)
+    except CotacaoIndisponivel:
+        return None

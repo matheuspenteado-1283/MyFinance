@@ -2,9 +2,9 @@ import os
 import io
 import pandas as pd
 from flask import request, jsonify, send_file, session, current_app
-from werkzeug.utils import secure_filename
 
 from . import bp
+from config import caminho_upload
 from .db import (
     get_all_trader_positions, add_trader_position, update_trader_position,
     delete_trader_position, clear_trader_positions, get_trader_periodos, get_trader_contas,
@@ -91,7 +91,7 @@ def api_upload_trader_positions():
     periodo_input = request.form.get('periodo', '')
     if not conta_bancaria_input or not periodo_input:
         return jsonify({'error': 'Conta Bancária e Período são obrigatórios'}), 400
-    filepath = os.path.join(current_app.config['UPLOAD_FOLDER'], secure_filename(file.filename))
+    filepath = caminho_upload(current_app.config['UPLOAD_FOLDER'], file.filename)
     file.save(filepath)
     try:
         filename = file.filename.lower()
