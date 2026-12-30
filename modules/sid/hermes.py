@@ -22,16 +22,19 @@ Traduza o pedido do usuário numa única operação e responda só com JSON, sem
  "filtro": {"texto": "parte da descrição", "categoria": "", "moeda": "BRL", "mes": "AAAA-MM",
             "tipo": "receita" | "despesa", "valor_min": 0, "valor_max": 0,
             "sem_categoria": true, "sem_moeda": true, "entradas": true, "todos": true},
- "mudar": {"categoria": "", "moeda": "EUR", "mes": "AAAA-MM", "receita": true, "divisao": 50},
+ "mudar": {"categoria": "", "moeda": "EUR", "mes": "AAAA-MM", "receita": true, "divisao": 50,
+           "comentario": "texto a escrever nos comentários"},
  "resposta": "só na acao conversa"}
 Inclua apenas os campos que o pedido menciona. "divisao" é a percentagem do primeiro pagador.
+Copie "comentario" letra por letra do pedido. "todos" serve quando o pedido vale para tudo.
+Descrição, data e valor não se alteram: se pedirem isso, use "conversa" e diga que se faz em Despesas Mensais.
 Use somente categorias desta lista, escritas exatamente assim: %s.
 Se o pedido não disser quais lançamentos ou o que mudar, use a acao "conversa" e pergunte em português,
 numa frase curta. Você não vê os lançamentos: nunca invente valores nem afirme que alterou algo.'''
 
 
 class HermesIndisponivel(Exception):
-    pass
+    """O texto diz ao usuário, sem dados internos, porque não houve resposta."""
 
 
 def configurado():
@@ -52,6 +55,28 @@ def limpar(texto, nomes=()):
     return ' '.join(s.split())[:500]
 
 
+def _motivo(erro):
+    if isinstance(erro, requests.Timeout):
+        return f'ele demorou demais (mais de {_TIMEOUT} segundos)'
+    if isinstance(erro, requests.HTTPError) and erro.response is not None:
+        return f'ele recusou o pedido (código {erro.response.status_code})'
+    if isinstance(erro, requests.ConnectionError):
+        return 'não consegui ligar a ele'
+    return 'não percebi a resposta dele'
+
+
+def _ler_operacao(texto):
+    """O primeiro objeto JSON com uma ação, haja o que houver à volta."""
+    for m in re.finditer(r'\{', texto):
+        try:
+            op = json.JSONDecoder().raw_decode(texto, m.start())[0]
+        except ValueError:
+            continue
+        if 'acao' in op:
+            return op
+    raise ValueError('sem operação')
+
+
 def pedir_operacao(mensagem, ctx):
     """Operação proposta pelo agente, ainda por validar."""
     nomes = sorted({p for n in ctx['nomes'] for p in re.findall(r'\w{3,}', n)}, key=len, reverse=True)
@@ -62,21 +87,26 @@ def pedir_operacao(mensagem, ctx):
         rotulos[rotulo] = c
         if rotulo != c:
             mensagem = re.sub(re.escape(c), rotulo, mensagem, flags=re.I)
+    limpa = limpar(mensagem, nomes)
     try:
         r = requests.post(
             os.environ['HERMES_URL'].rstrip('/') + '/v1/chat/completions',
             headers={'Authorization': f'Bearer {os.environ["HERMES_API_KEY"]}'},
             json={'model': os.getenv('HERMES_MODEL', 'hermes-agent'), 'stream': False, 'messages': [
                 {'role': 'system', 'content': _INSTRUCOES % json.dumps(list(rotulos), ensure_ascii=False)},
-                {'role': 'user', 'content': limpar(mensagem, nomes)}]},
+                {'role': 'user', 'content': limpa}]},
             timeout=_TIMEOUT)
         r.raise_for_status()
-        texto = r.json()['choices'][0]['message']['content']
-        op = json.JSONDecoder().raw_decode(texto[texto.index('{'):])[0]
+        op = _ler_operacao(r.json()['choices'][0]['message']['content'])
     except Exception as e:
-        logger.warning('[sid] Hermes sem resposta válida: %s', type(e).__name__)
-        raise HermesIndisponivel() from e
+        logger.warning('[sid] Hermes sem resposta válida: %s, %s', type(e).__name__, _motivo(e))
+        raise HermesIndisponivel(_motivo(e)) from e
     for parte in ('filtro', 'mudar'):
         if isinstance(op.get(parte), dict) and op[parte].get('categoria') in rotulos:
             op[parte]['categoria'] = rotulos[op[parte]['categoria']]
+    comentario = isinstance(op.get('mudar'), dict) and op['mudar'].get('comentario')
+    if comentario and (limpa != ' '.join(mensagem.split()) or str(comentario).lower() not in limpa.lower()):
+        # A frase saiu sem nomes ou números: o comentário voltaria incompleto ou inventado.
+        return {'acao': 'conversa', 'resposta': 'Para não errar o comentário, escreva-o entre aspas, assim: '
+                                                'coloca "o seu texto" nos comentários.'}
     return op

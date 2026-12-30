@@ -41,6 +41,7 @@ test_cols.py
 # scripts soltos test_*.py na raiz, que são ignorados acima.
 !modules/**/__tests__/
 !modules/**/__tests__/test_*.py
+!tests/test_*.py
 
 # Extratos bancários (dados pessoais)
 MyFinance/

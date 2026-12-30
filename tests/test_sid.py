@@ -1,0 +1,279 @@
+import json
+
+import pytest
+
+A, B = 'a@t.pt', 'b@t.pt'
+
+
+@pytest.fixture(autouse=True)
+def cotacao(monkeypatch):
+    import modules.sid.operacoes as m
+    monkeypatch.setattr(m, 'cotacao_ou_none', lambda d, de, para='EUR': {'EUR': 1.0, 'BRL': 0.16}.get(de))
+    monkeypatch.delenv('HERMES_URL', raising=False)
+    monkeypatch.delenv('HERMES_API_KEY', raising=False)
+
+
+@pytest.fixture
+def dados(db):
+    db.categorias(A, 'Mercado', 'Transporte', 'Lazer')
+    db.categorias(B, 'Mercado', 'Transporte')
+    db.despesa(A, 'UBER TRIP 1', 'Lazer', valor=10, usr1='7', usr2='3', mes='2026-10', valor_eur=10)
+    db.despesa(A, 'UBER TRIP 2', 'Lazer', valor=20, mes='2026-11', valor_eur=20)
+    db.despesa(A, 'CONTINENTE', 'Mercado', valor=30, valor_eur=30)
+    db.despesa(B, 'UBER TRIP 3', 'Mercado', valor=40, valor_eur=40)
+    return db
+
+
+def lanc(descricao, **k):
+    return {'id': descricao, 'data': '2026-12-01', 'descricao': descricao, 'valor_original': 10.0, 'moeda': 'BRL',
+            'cambio': 0.16, 'valor_eur': 1.6, 'pag1': 10.0, 'pag2': 0, 'categoria': 'Não Categorizado',
+            'origem': 'nenhuma', 'sugestao': None, 'periodo': '2026-12', 'is_debit': True, 'conta_bancaria': 'Itaú', **k}
+
+
+def pedir(c, mensagem, lancamentos=()):
+    r = c.post('/api/sid/mensagem', json={'mensagem': mensagem, 'lancamentos': list(lancamentos)})
+    assert r.status_code == 200, r.data
+    return r.json
+
+
+def categorias(db, email=A):
+    return {r['descricao']: r['categoria_final'] for r in
+            db.todos('SELECT descricao, categoria_final FROM despesas_mensais WHERE user_email=%s', (email,))}
+
+
+@pytest.mark.parametrize('rota', ['mensagem', 'aplicar', 'gravar', 'desfazer/1'])
+def test_exige_login(app, db, rota):
+    assert app.test_client().post(f'/api/sid/{rota}', json={}).status_code == 401
+
+
+def test_corrige_o_extrato_em_curso_sem_gravar(dados, cliente):
+    r = pedir(cliente(A), 'tudo que for Uber é Transporte', [lanc('UBER X'), lanc('LIDL')])
+    assert [t['categoria'] for t in r['lancamentos']] == ['Transporte', 'Não Categorizado']
+    assert r['alterados'] == 1 and '1 lançamento' in r['resposta']
+    assert categorias(dados)['UBER TRIP 1'] == 'Lazer'
+
+
+def test_gravar_aprende_e_nao_duplica(dados, cliente):
+    c = cliente(A)
+    linhas = pedir(c, 'Uber é Transporte', [lanc('UBER X'), lanc('LIDL')])['lancamentos']
+    r = c.post('/api/sid/gravar', json={'lancamentos': linhas}).json
+    assert r['gravados'] == 2
+    assert categorias(dados)['UBER X'] == 'Transporte'
+    regras = {x['padrao_descricao'] for x in dados.todos('SELECT * FROM categorias_aprendidas WHERE user_email=%s', (A,))}
+    assert regras == {'uber', 'uber x'}
+    from modules.extratos.categorizer import Categorizador
+    assert Categorizador.do_usuario(A).classificar('UBER EATS 99')['categoria'] == 'Transporte'
+    assert c.post('/api/sid/gravar', json={'lancamentos': linhas}).json['gravados'] == 0
+
+
+def test_gravar_sem_moeda_recusa_tudo(dados, cliente):
+    r = cliente(A).post('/api/sid/gravar', json={'lancamentos': [lanc('X'), lanc('Y', moeda=None)]})
+    assert r.status_code == 400
+    assert 'X' not in categorias(dados)
+
+
+def test_gravar_nao_aceita_categoria_de_fora(dados, cliente):
+    cliente(A).post('/api/sid/gravar', json={'lancamentos': [lanc('X', categoria='Inventada', mudou=True)]})
+    assert categorias(dados)['X'] == 'Não Categorizado'
+    assert dados.valor('SELECT COUNT(*) FROM categorias_aprendidas') == 0
+
+
+def test_gravados_pedem_confirmacao_e_desfazem(dados, cliente):
+    c = cliente(A)
+    antes = dados.todos('SELECT * FROM despesas_mensais ORDER BY id')
+    r = pedir(c, 'tudo que for Uber é Transporte')
+    assert len(r['confirmar']['ids']) == 2 and len(r['exemplos']) == 2
+    assert dados.todos('SELECT * FROM despesas_mensais ORDER BY id') == antes
+    r = c.post('/api/sid/aplicar', json=r['confirmar']).json
+    assert categorias(dados) == {'UBER TRIP 1': 'Transporte', 'UBER TRIP 2': 'Transporte', 'CONTINENTE': 'Mercado'}
+    assert categorias(dados, B) == {'UBER TRIP 3': 'Mercado'}
+    # Só a categoria mudou: divisão, status e o resto ficam iguais.
+    for a, d in zip(antes, dados.todos('SELECT * FROM despesas_mensais ORDER BY id')):
+        assert {**a, 'categoria_final': 0} == {**d, 'categoria_final': 0}
+    assert dados.valor('SELECT COUNT(*) FROM categorias_aprendidas') == 3
+
+    assert cliente(B).post(f'/api/sid/desfazer/{r["alteracao_id"]}').status_code == 404
+    assert cliente(A).post(f'/api/sid/desfazer/{r["alteracao_id"]}').status_code == 200
+    assert dados.todos('SELECT * FROM despesas_mensais ORDER BY id') == antes
+    assert dados.valor('SELECT COUNT(*) FROM categorias_aprendidas') == 0
+    assert cliente(A).post(f'/api/sid/desfazer/{r["alteracao_id"]}').status_code == 404
+
+
+def test_desfazer_respeita_mudancas_posteriores(dados, cliente):
+    c = cliente(A)
+    r = c.post('/api/sid/aplicar', json=pedir(c, 'Uber é Transporte')['confirmar']).json
+    dados.exec("UPDATE despesas_mensais SET categoria_final='Mercado' WHERE descricao='UBER TRIP 1'")
+    texto = c.post(f'/api/sid/desfazer/{r["alteracao_id"]}').json['resposta']
+    assert categorias(dados)['UBER TRIP 1'] == 'Mercado' and categorias(dados)['UBER TRIP 2'] == 'Lazer'
+    assert 'Não mexi em 1' in texto
+
+
+def test_aplicar_nao_toca_em_ids_de_outro(dados, cliente):
+    ids = [r['id'] for r in dados.todos('SELECT id FROM despesas_mensais')]
+    cliente(A).post('/api/sid/aplicar', json={'ids': ids, 'operacao': {
+        'acao': 'alterar', 'filtro': {'todos': True}, 'mudar': {'moeda': 'BRL'}}})
+    assert dados.valor('SELECT moeda FROM despesas_mensais WHERE user_email=%s', (B,)) == 'EUR'
+    r = dados.todos("SELECT moeda, valor_original::text v, valor_eur::text e FROM despesas_mensais WHERE descricao='CONTINENTE'")
+    assert r == [{'moeda': 'BRL', 'v': '30', 'e': '4.8'}]
+
+
+def test_valor_nan_antigo_nao_impede_a_correcao(dados, cliente):
+    dados.exec("UPDATE despesas_mensais SET valor_eur='NaN' WHERE descricao='UBER TRIP 1'")
+    c = cliente(A)
+    r = c.post('/api/sid/aplicar', json=pedir(c, 'Uber é Transporte')['confirmar'])
+    assert r.status_code == 200
+    assert c.post(f'/api/sid/desfazer/{r.json["alteracao_id"]}').status_code == 200
+    assert categorias(dados)['UBER TRIP 1'] == 'Lazer'
+
+
+def test_nao_apaga_gravados(dados, cliente):
+    assert 'Não apago' in pedir(cliente(A), 'apaga tudo com Uber')['resposta']
+    assert dados.valor('SELECT COUNT(*) FROM despesas_mensais') == 4
+
+
+def test_pedido_que_nao_entende_mostra_exemplos(dados, cliente):
+    assert 'por exemplo' in pedir(cliente(A), 'faz a tua magia')['resposta']
+
+
+def test_comentario_no_extrato_e_nos_gravados(dados, cliente):
+    c = cliente(A)
+    linhas = pedir(c, 'muda os Comentários para SID-301226', [lanc('UBER X'), lanc('LIDL')])['lancamentos']
+    assert [t['comentarios'] for t in linhas] == ['SID-301226'] * 2
+    c.post('/api/sid/gravar', json={'lancamentos': linhas})
+
+    def comentarios():
+        return {r['descricao']: r['comentarios'] for r in dados.todos('SELECT descricao, comentarios FROM despesas_mensais')}
+    dados.exec("UPDATE despesas_mensais SET comentarios='antigo' WHERE descricao='UBER TRIP 1'")
+    antes = comentarios()
+    assert antes['LIDL'] == 'SID-301226'
+    r = pedir(c, 'coloca SID-999 nos comentários da Uber')
+    assert len(r['confirmar']['ids']) == 3 and 'comentário “SID-999”' in r['resposta']
+    r = c.post('/api/sid/aplicar', json=r['confirmar']).json
+    depois = comentarios()
+    assert depois == {**antes, 'UBER TRIP 1': 'SID-999', 'UBER TRIP 2': 'SID-999', 'UBER X': 'SID-999'}
+    assert dados.valor('SELECT COUNT(*) FROM categorias_aprendidas') == 0
+    c.post(f'/api/sid/desfazer/{r["alteracao_id"]}')
+    assert comentarios() == antes
+
+
+def test_outras_mudancas_mantem_o_comentario(dados, cliente):
+    dados.exec("UPDATE despesas_mensais SET comentarios='antigo' WHERE descricao='UBER TRIP 1'")
+    c = cliente(A)
+    c.post('/api/sid/aplicar', json=pedir(c, 'Uber é Transporte')['confirmar'])
+    assert dados.valor("SELECT comentarios FROM despesas_mensais WHERE descricao='UBER TRIP 1'") == 'antigo'
+
+
+# ── Hermes ───────────────────────────────────────────────────────────────────
+
+@pytest.fixture
+def agente(monkeypatch):
+    import modules.sid.hermes as h
+    monkeypatch.setenv('HERMES_URL', 'https://agente.exemplo/')
+    monkeypatch.setenv('HERMES_API_KEY', 'chave-de-teste')
+    estado = {'pedidos': [], 'resposta': '{}'}
+
+    class R:
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return {'choices': [{'message': {'content': estado['resposta']}}]}
+
+    def post(url, **k):
+        if estado['resposta'] is None:
+            raise h.requests.ConnectionError('fora do ar')
+        estado['pedidos'].append((url, k))
+        return R()
+
+    monkeypatch.setattr(h.requests, 'post', post)
+    return estado
+
+
+def test_hermes_traduz_o_que_o_app_nao_entende(dados, cliente, agente):
+    agente['resposta'] = '```json\n' + json.dumps(
+        {'acao': 'alterar', 'filtro': {'texto': 'Uber'}, 'mudar': {'categoria': 'transporte'}}) + '\n```'
+    r = pedir(cliente(A), 'arruma aquelas corridas de carro da Uber', [lanc('UBER X')])
+    assert r['lancamentos'][0]['categoria'] == 'Transporte'
+    url, k = agente['pedidos'][0]
+    assert url == 'https://agente.exemplo/v1/chat/completions' and k['timeout'] <= 60
+
+
+def test_pedidos_simples_nao_saem_do_app(dados, cliente, agente):
+    pedir(cliente(A), 'Uber é Transporte', [lanc('UBER X')])
+    assert agente['pedidos'] == []
+
+
+def test_o_que_nunca_sai(dados, cliente, agente):
+    dados.exec("INSERT INTO cad_usuarios (user_email, nome) VALUES (%s, 'Beatriz Moura')", (A,))
+    dados.categorias(A, 'Cursos Beatriz')
+    agente['resposta'] = '{"acao":"alterar","filtro":{"texto":"udemy"},"mudar":{"categoria":"Categoria 1"}}'
+    r = pedir(cliente(A), 'arruma: udemy vai em cursos beatriz, IBAN PT50 0002 0123 1234 5678 9015 4, '
+                          'nif 123456789, fala com ana@x.pt ou com a Beatriz ok',
+              [lanc('UDEMY', valor_original=777.77, comentarios='SEGREDO')])
+    assert r['lancamentos'][0]['categoria'] == 'Cursos Beatriz'
+    enviado = json.dumps(agente['pedidos'][0][1]['json'], ensure_ascii=False).lower()
+    for proibido in ('beatriz', 'moura', '0123', '123456789', 'ana@x.pt', '777', 'segredo', A, 'itaú'):
+        assert proibido not in enviado, proibido
+
+
+@pytest.mark.parametrize('resposta', [
+    None, 'não sei', '[]', '{"acao":"apagar_tudo"}',
+    '{"acao":"alterar","filtro":{"todos":true},"mudar":{"categoria":"Inventada"}}'])
+def test_resposta_ma_do_hermes_nao_altera_nada(dados, cliente, agente, resposta):
+    agente['resposta'] = resposta
+    r = pedir(cliente(A), 'faz a tua magia', [lanc('UBER X')])
+    assert 'lancamentos' not in r and r['resposta']
+
+
+@pytest.mark.parametrize('falha,texto', [
+    ('tempo', 'demorou demais'), (401, 'código 401'), (503, 'código 503'), ('ligacao', 'não consegui ligar'),
+    ('prosa', 'não percebi a resposta')])
+def test_diz_porque_o_hermes_falhou(dados, cliente, agente, monkeypatch, caplog, falha, texto):
+    import modules.sid.hermes as h
+
+    def post(url, **k):
+        if falha == 'tempo':
+            raise h.requests.ReadTimeout()
+        if falha == 'ligacao':
+            raise h.requests.ConnectionError('https://agente.exemplo/segredo')
+        r = h.requests.Response()
+        r.status_code = falha if isinstance(falha, int) else 200
+        r._content = json.dumps({'choices': [{'message': {'content': 'Claro! Já tratei disso.'}}]}).encode()
+        return r
+    monkeypatch.setattr(h.requests, 'post', post)
+    r = pedir(cliente(A), 'faz a tua magia', [lanc('UBER X')])
+    assert texto in r['resposta'].lower() and 'lancamentos' not in r
+    assert 'segredo' not in caplog.text and 'chave-de-teste' not in caplog.text
+
+
+def test_hermes_com_texto_e_chaves_a_volta(dados, cliente, agente):
+    agente['resposta'] = ('Vou usar {filtro} assim:\n{"acao":"alterar","filtro":{"todos":true},'
+                          '"mudar":{"comentario":"SID-301226"}}\nFeito.')
+    r = pedir(cliente(A), 'quero a etiqueta SID-301226 em cada linha', [lanc('UBER X')])
+    assert r['lancamentos'][0]['comentarios'] == 'SID-301226'
+
+
+def test_comentario_com_nome_nao_volta_truncado(dados, cliente, agente):
+    dados.exec("INSERT INTO cad_usuarios (nome, user_email) VALUES ('Ana Prado', %s)", (A,))
+    agente['resposta'] = '{"acao":"alterar","filtro":{"todos":true},"mudar":{"comentario":"Jantar da"}}'
+    c = cliente(A)
+    r = pedir(c, 'quero a etiqueta Jantar da Ana em cada linha', [lanc('UBER X')])
+    assert 'aspas' in r['resposta'] and 'lancamentos' not in r
+    r = pedir(c, 'coloca "Jantar da Ana" nos comentários', [lanc('UBER X')])
+    assert r['lancamentos'][0]['comentarios'] == 'Jantar da Ana' and len(agente['pedidos']) == 1
+
+
+def test_do_extrato_sao_todos_os_que_estao_a_vista(dados, cliente):
+    r = pedir(cliente(A), 'muda os comentários do extrato para SID-301226', [lanc('UBER X'), lanc('LIDL')])
+    assert r['alterados'] == 2
+
+
+def test_desfazer_alteracao_anterior_aos_comentarios(dados, cliente):
+    c = cliente(A)
+    dados.exec("UPDATE despesas_mensais SET comentarios='meu' WHERE descricao='UBER TRIP 1'")
+    r = c.post('/api/sid/aplicar', json=pedir(c, 'Uber é Transporte')['confirmar']).json
+    dados.exec("""UPDATE sid_alteracoes SET
+        antes=(SELECT jsonb_agg(x - 'comentarios') FROM jsonb_array_elements(antes) x),
+        depois=(SELECT jsonb_agg(x - 'comentarios') FROM jsonb_array_elements(depois) x)""")
+    assert 'Desfeito: repus 2' in c.post(f'/api/sid/desfazer/{r["alteracao_id"]}').json['resposta']
+    assert dados.valor("SELECT comentarios FROM despesas_mensais WHERE descricao='UBER TRIP 1'") == 'meu'

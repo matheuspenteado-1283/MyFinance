@@ -52,7 +52,7 @@ def validar(op, ctx):
         return {'acao': acao, 'filtro': filtro}
     mudar = _validar_mudar(op.get('mudar') or {}, ctx)
     if not mudar:
-        raise OperacaoInvalida('O que devo mudar: categoria, moeda, conta, período ou divisão?')
+        raise OperacaoInvalida('O que devo mudar: categoria, moeda, conta, período, divisão ou comentário?')
     return {'acao': acao, 'filtro': filtro, 'mudar': mudar}
 
 
@@ -132,6 +132,11 @@ def _validar_mudar(m, ctx):
         if not 0 <= pct <= 100:
             raise OperacaoInvalida('A divisão tem de somar 100%.')
         r['divisao'] = pct
+    if isinstance(m.get('comentario'), str):
+        texto = ' '.join(m['comentario'].split())[:500]
+        # Vazio apaga os comentários: só vale se o pedido for apenas esse.
+        if texto or not r:
+            r['comentario'] = texto
     return r
 
 
@@ -193,6 +198,8 @@ def alterar(linhas, mudar, ctx, filtro=None):
             t['conta_bancaria'] = mudar['conta']
         if 'mes' in mudar:
             t['periodo'] = mudar['mes']
+        if 'comentario' in mudar:
+            t['comentarios'] = mudar['comentario']
         if 'divisao' in mudar:
             valor = t.get('valor_original') or 0
             t['pag1'] = round(valor * mudar['divisao'] / 100, 2)
@@ -274,6 +281,8 @@ def descrever_mudanca(m, ctx):
     if 'divisao' in m:
         a, b = ctx['pagadores']
         p.append(f'divisão {a} {m["divisao"]:g}% e {b} {100 - m["divisao"]:g}%')
+    if 'comentario' in m:
+        p.append(f'comentário “{m["comentario"]}”' if m['comentario'] else 'sem comentário')
     return ', '.join(p)
 
 

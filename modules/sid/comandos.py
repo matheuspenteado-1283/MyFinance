@@ -2,6 +2,7 @@
 import datetime
 import difflib
 import re
+import unicodedata
 
 from modules.extratos.categorizer import _normalizar as normalizar_texto
 from modules.extratos.moeda import normalizar as normalizar_moeda
@@ -10,7 +11,7 @@ _MESES = ['janeiro', 'fevereiro', 'marco', 'abril', 'maio', 'junho', 'julho',
           'agosto', 'setembro', 'outubro', 'novembro', 'dezembro']
 _RE_MES = (r'(?:(?P<m>0?[1-9]|1[0-2])[/-](?P<a>20\d\d)|(?P<a2>20\d\d)-(?P<m2>0[1-9]|1[0-2])'
            rf'|(?P<nome>{"|".join(_MESES)})(?:(?: de |/| )(?P<a3>20\d\d))?)(?!\w)')
-_VERBOS = (r'(?:por favor |quero que |pode |podes )*(?:mud|troc|alter|coloc|pass|categoriz|classific|marc|lanc|'
+_VERBOS = (r'(?:por favor |quero que |pode |podes )*(?:mud|tro[cq]|alter|colo[cq]|pass|categoriz|classifi[cq]|mar[cq]|lanc|'
            r'corrig|consider|divid|reparti|defin|mov|ponh|poe|por|met|atualiz)\w*\b')
 _CONECTOR = re.compile(r'\s*(?:=|->|→)\s*|(?<!\w)(?:para|pra|como|em|sao|na|no|ser|seja)(?!\w)\s*')
 _NUMERO = r'(\d+(?:[.,]\d+)?)'
@@ -138,9 +139,51 @@ def _filtro(texto, ctx, hoje, campo=None):
     return f
 
 
+_COMENTARIO = r'(?:campo |coluna )?(?:d[eo]s? )?comentarios?(?!\w)'
+_ESCREVER = r'(?:colo[cq]|poe|ponh|por|met|adicion|acrescent|escrev|inclu|insir|inser)\w*'
+_VERBO_COMENTARIO = rf'(?:{_VERBOS}|(?:substitu|edit|preench)\w*|{_ESCREVER})'
+_QUAIS = r'(?P<quais>(?: (?:d[aeo]s?|em|n[ao]s?|para) .+?)??)'
+_TEXTO = r'(?P<texto>.+?)'
+_NO_FIM = r'(?P<fim>(?: (?:em|n[ao]s?|para) (?:tudo|todos|todas|(?:os )?lancamentos?)(?!\w).*)?)'
+_PEDIDOS_COMENTARIO = [re.compile(p) for p in (
+    rf'(?:apag|limp|remov|tir|elimin|exclu|delet)\w* (?:os? )?{_COMENTARIO}(?P<quais> .+)?',
+    rf'(?:{_VERBO_COMENTARIO} )?(?:os? |nos? )?{_COMENTARIO}{_QUAIS}'
+    rf'(?: ?[:=] ?| (?:para|pra|como|por|com) | e {_ESCREVER} ){_TEXTO}{_NO_FIM}',
+    rf'{_VERBO_COMENTARIO} {_TEXTO} (?:nos?|em|como|aos?) {_COMENTARIO}(?P<quais> .+)?',
+    rf'{_ESCREVER} (?:os? )?{_COMENTARIO} (?!d[aeo]s? ){_TEXTO}{_NO_FIM}',
+)]
+_OUTRO_PEDIDO = re.compile(r'(?:,| e) (?:.* )?(?:categori|moeda|conta(?!\w)|periodo|divid)')
+
+
+def _comentario(mensagem, ctx, hoje):
+    """(fala de comentários?, operação ou None). O texto a escrever sai tal como o usuário o pôs."""
+    original = ' '.join(unicodedata.normalize('NFC', str(mensagem)).split()).strip(' .')
+    # Letra a letra, para que as posições coincidam com as do original.
+    s = ''.join('=' if c in 'éÉ' and f' {original} '[i] == ' ' == f' {original} '[i + 2]
+                else unicodedata.normalize('NFD', c)[0].lower()[:1] for i, c in enumerate(original))
+    if not re.search(r'(?<!\w)comentarios?(?!\w)', re.sub(r'["“][^"“”]*["”]', '', s)):
+        return False, None
+    if _OUTRO_PEDIDO.search(re.sub(r'["“][^"“”]*["”]', '', s)):
+        return True, None
+    for padrao in _PEDIDOS_COMENTARIO:
+        m = padrao.fullmatch(s)
+        if m:
+            grupos = m.groupdict()
+            texto = original[m.start('texto'):m.end('texto')].strip(' "“”\'') if 'texto' in grupos else ''
+            if 'texto' in grupos and not texto:
+                return True, None
+            quais = f'{grupos.get("quais") or ""} {grupos.get("fim") or ""}'
+            return True, {'acao': 'alterar', 'filtro': _filtro(quais, ctx, hoje) or {'todos': True},
+                          'mudar': {'comentario': texto}}
+    return True, None
+
+
 def interpretar(mensagem, ctx, hoje=None):
     """Operação correspondente ao pedido, ou None se não o entender com segurança."""
     hoje = hoje or datetime.date.today()
+    fala_de_comentarios, op = _comentario(mensagem, ctx, hoje)
+    if fala_de_comentarios:
+        return op
     s = re.sub(r'(?<!\w)é(?!\w)', '=', str(mensagem).lower())
     s = normalizar_texto(s).strip(' .!?')
     if not s:

@@ -36,9 +36,15 @@ const SEM_MOEDA = 'Data,Descrição,Valor\n06/12/2026,DROGASIL,-20.00\n07/12/202
     assert.equal(await linha('DROGASIL').locator('.moeda-select').inputValue(), 'BRL');
     assert.equal((await page.textContent('#sumOrig')).trim(), 'BRL 77,90');
     // A descrição tem de estar à vista ao lado da categoria a confirmar.
-    const caixa = await linha('CONTINENTE').locator('.cat-sug').boundingBox();
-    const texto = await linha('CONTINENTE').locator('.col-historico').boundingBox();
-    assert.ok(texto.x < caixa.x && caixa.x + caixa.width <= 1440, 'descrição e sugestão não cabem no ecrã');
+    // A tabela arruma-se aos poucos (selects, animação): espera-se, mas tem de acabar por caber.
+    let texto, caixa, cabe = false;
+    for (let i = 0; i < 30 && !cabe; i++) {
+        if (i) await page.waitForTimeout(100);
+        caixa = await linha('CONTINENTE').locator('.cat-sug').boundingBox();
+        texto = await linha('CONTINENTE').locator('.col-historico').boundingBox();
+        cabe = !!texto && !!caixa && texto.x < caixa.x && caixa.x + caixa.width <= 1440;
+    }
+    assert.ok(cabe, `descrição e sugestão não cabem no ecrã: ${JSON.stringify({ texto, caixa })}`);
     await foto('1-revisao');
 
     // 2. Filtro e confirmação da sugestão

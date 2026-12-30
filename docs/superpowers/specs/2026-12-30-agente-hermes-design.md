@@ -131,6 +131,8 @@ dele, e depois faz as correções em massa que ele pedir por escrito.
   confirmação e permite desfazer. Não apaga lançamentos gravados.
 - Cada pedido vira uma operação (`acao`, `filtro`, `mudar`). Os mais comuns são entendidos no próprio app; os
   outros seguem para o Hermes, se `HERMES_URL` e `HERMES_API_KEY` existirem. O app valida a operação e executa-a.
+- Muda categoria, moeda, conta, período, tipo, divisão e comentário. Descrição, data e valor não se alteram pelo chat.
+- Quando o Hermes falha, a SID diz o motivo: demorou, recusou (com o código), sem ligação ou resposta ilegível.
 - Ao Hermes segue a frase do usuário, sem e-mails, IBAN, números longos e nomes registados, e a lista de
   categorias. Lançamentos, valores do extrato e contas não seguem.
 - **Por fazer (Entrega 2):** o Hermes sugerir a categoria do que o histórico não resolve.

@@ -61,6 +61,9 @@ const EXTRATO = 'Data,Descrição,Valor\n03/11/2026,DROGASIL,-62.90\n04/11/2026,
     await escrever('Loja nova é lazer');
     assert.equal(await page.evaluate(() => document.querySelector('#tableBody tr:nth-child(5) .col-categoria select').value), 'Lazer');
     assert.equal(await page.inputValue('#tableBody tr:nth-child(5) input[id^=com_]'), 'nota minha');
+    await escrever('muda os Comentários da Drogasil para SID-301226');
+    assert.match(await ultima(), /comentário “SID-301226”/);
+    assert.equal(await page.inputValue('#tableBody tr:nth-child(1) input[id^=com_]'), 'SID-301226');
     await foto('sid-4-tabela');
     await escrever('isto não faz sentido nenhum');
     assert.match(await ultima(), /por exemplo/);
@@ -81,8 +84,20 @@ const EXTRATO = 'Data,Descrição,Valor\n03/11/2026,DROGASIL,-62.90\n04/11/2026,
     await foto('sid-5-gravados');
     await clicar('Alterar 2 lançamentos');
     assert.match(await ultima(), /alterei 2 lançamentos/);
+    // A tabela atrás do chat mostra logo a mudança, sem recarregar a página.
+    const categorias = c => page.waitForFunction(c => [...document.querySelectorAll('#dmTableBody tr')].filter(t => /UBER/.test(t.textContent)).every(t => t.textContent.includes(c)), c, { timeout: 5000 });
+    await categorias('Lazer');
     await escrever('desfaz');
     assert.match(await ultima(), /repus 2 lançamentos/);
+    await categorias('Transporte');
+
+    await escrever('muda os Comentários e coloca SID-301226');
+    assert.match(await ultima(), /Mudo para: comentário “SID-301226”/);
+    await foto('sid-6-comentarios');
+    await clicar('Alterar 8 lançamentos');
+    await page.waitForFunction(() => (document.getElementById('dmTableBody').textContent.match(/SID-301226/g) || []).length >= 5);
+    await escrever('desfaz');
+    await page.waitForFunction(() => /nota minha/.test(document.getElementById('dmTableBody').textContent));
 
     // Segundo envio do mesmo extrato: aprendeu, lembra a moeda e não duplica
     await page.setInputFiles('#sidArquivo', { name: 'novembro.csv', mimeType: 'text/csv',
