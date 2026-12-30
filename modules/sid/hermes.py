@@ -27,6 +27,8 @@ executa e responde ao usuário. Responda sempre e só com JSON, sem texto à vol
             "sem_categoria": true, "sem_moeda": true, "entradas": true, "todos": true},
  "mudar": {"categoria": "", "moeda": "EUR", "mes": "AAAA-MM", "receita": true, "divisao": 50,
            "comentario": "texto a escrever nos comentários"},
+ "area": "lancamentos" | "planejamento" | "investimentos" | "reservas" | "trader" | "impostos" | "aliquotas" |
+         "emprestimos" | "saldo" | "patrimonio" | "contas" | "categorias",
  "medida": "lista" | "total" | "quantidade" | "maiores", "por": "categoria" | "mes" | "conta" | "moeda",
  "lancamento": {"descricao": "", "valor": 25.5, "moeda": "EUR", "data": "AAAA-MM-DD", "categoria": "",
                 "receita": false, "comentario": ""},
@@ -35,6 +37,11 @@ Exemplos: "quanto foi o supermercado em novembro?" →
 {"acao": "consultar", "filtro": {"texto": "supermercado", "mes": "2026-11", "tipo": "despesa"}, "medida": "total"}
 "anota aí que o táxi ficou em 12 euros" →
 {"acao": "lancar", "lancamento": {"descricao": "Táxi", "valor": 12, "moeda": "EUR"}}
+"será que ainda tenho folga no orçamento do supermercado?" →
+{"acao": "consultar", "area": "planejamento", "filtro": {"texto": "supermercado"}}
+"area" é só de consultar e diz que parte do app responde; sem ela, são as despesas e receitas lançadas. Nas outras
+áreas, "texto" é o nome procurado (banco, ativo, pessoa, imposto ou categoria) e "por" também pode ser "tipo" ou "ativo".
+Criar ou alterar dados das outras áreas ainda não: use "conversa" e diga que se faz na tela respetiva.
 Hoje é %s. "medida" e "por" são só de consultar e "lancamento" só de lancar. "de" e "ate" são a data da despesa;
 "gravado_de" e "gravado_ate", o dia em que entrou no app. Em lancar, indique a moeda só se o pedido a disser.
 Inclua apenas os campos que o pedido menciona. "divisao" é a percentagem do primeiro pagador.

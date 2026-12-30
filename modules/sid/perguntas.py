@@ -1,10 +1,12 @@
 """Entende as perguntas mais comuns sobre os lançamentos. Só lê: nunca altera nada."""
 import re
 
+from . import areas
 from .comandos import _RUIDO, _filtro, _parecida
 
-SOBRE = ('Consulto, corrijo e lanço os seus dados no MyFinance. Pode perguntar “quanto gastei em Mercado este mês?” ou '
-         '“quais lançamentos foram gravados hoje?”, pedir “tudo que for Uber é Transporte” ou lançar '
+SOBRE = ('Consulto os seus dados em todo o MyFinance: despesas, receitas, planejamento, investimentos, reservas, trader, '
+         'impostos, empréstimos, contas e categorias. Também corrijo e lanço despesas e receitas. Pode perguntar '
+         '“quanto gastei em Mercado este mês?” ou “quanto tenho investido?”, pedir “tudo que for Uber é Transporte” ou lançar '
          '“25 euros de almoço hoje”. Antes de mexer no que já está gravado, peço sempre a sua confirmação.')
 _SOBRE = re.compile(r'(?<!\w)(?:ajuda$|o que (?:voce|tu|a sid|e que) (?:\w+ )?(?:faz|fazes|sabe|sabes|consegue|consegues)'
                     r'|(?:consulta|acessa|acede|ve|le)s? (?:a?os )?(?:meus )?(?:dados|lancamentos)$)')
@@ -14,7 +16,7 @@ _GATILHO = re.compile(
     r'|(?:tem|tenho|ha|houve|existe\w*) (?:algum\w* )?(?:lancament|despes|gast|compr|receit)\w*)')
 _ASSUNTO = re.compile(r'(?:(?:os|as|meus|minhas) )*(?:gastos?|despesas?|receitas?|lancamentos?|compras?)(?!\w)')
 _POR = re.compile(r'(?<!\w)(?:(?:por|em cada|a cada|cada) (categoria|mes|conta|moeda)|(mes) a mes)(?!\w)')
-_FORA = re.compile(r'(?<!\w)(?:invest|reserva|emprest|impost|trader|saldo|orcament|planej|patrimoni|cotac|cambio)')
+_FORA = re.compile(r'(?<!\w)(?:cotac|cambio)')
 _RUIDO_PERGUNTA = _RUIDO | set('''quanto quantos quantas quanta quais qual foi foram eu me ja gastei gastamos gasto gastou
     gastar paguei pagamos recebi recebemos receita receitas ganhei entrou lista liste listar listas mostra mostre mostrar
     ver veja ha houve existe existem tenho feito feita feitos feitas fiz fizemos total soma some somar meu minha meus minhas
@@ -27,6 +29,9 @@ def interpretar(s, ctx, hoje, solta=False):
     """`s` já vem normalizada. `solta`: aceita também "gastos de novembro", sem palavra de pergunta."""
     if _SOBRE.search(s):
         return {'acao': 'conversa', 'resposta': SOBRE}
+    op = areas.interpretar(s, ctx, hoje, bool(_GATILHO.match(s)), solta)
+    if op:
+        return op
     if not (_GATILHO.match(s) or (solta and _ASSUNTO.match(s))):
         return None
     if re.search(r'(?<!\w)(?:gastou|pagou|parte d[aeo])(?!\w)', s) and any(
@@ -74,8 +79,7 @@ def interpretar(s, ctx, hoje, solta=False):
                 break
         else:
             if _FORA.search(texto):
-                return {'acao': 'conversa', 'resposta': 'Por agora só vejo despesas e receitas. Investimentos, reservas, '
-                                                        'impostos, empréstimos e planejamento ainda não consulto.'}
+                return {'acao': 'conversa', 'resposta': 'Ainda não consulto cotações. Vejo os seus dados no MyFinance.'}
             if len(texto.split()) > 3:
                 return None  # frase comprida: o Hermes percebe-a melhor
     if tipo:

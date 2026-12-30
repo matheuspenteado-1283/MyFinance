@@ -48,6 +48,11 @@ banco.despesa(A, 'DROGASIL', 'Saúde', moeda='BRL', valor_eur=16, mes='2026-11',
 banco.despesa(A, 'CONTINENTE PALMELA 1123', 'Mercado', valor_eur=100, mes='2026-11', data='2026-11-04')
 banco.despesa(A, 'SEM COTACAO', 'Lazer', moeda='BRL', valor_eur=None, mes='2026-11', data='2026-11-05')
 
+banco.exec("INSERT INTO investimentos_posicoes (user_email, tp_investimento, banco, moeda, valor_investido_inicial) "
+           "VALUES (%s,'CDB','Banco Novo','BRL',1000), (%s,'ETF','Corretora','EUR',500)", (A, A))
+banco.exec("INSERT INTO budget_items (user_email, ano, tipo, categoria_nome, valor_nov) "
+           "VALUES (%s,2026,'despesa','Mercado',400), (%s,2026,'despesa','Saúde',5)", (A, A))
+
 
 @app.route('/_entrar')
 def _entrar():

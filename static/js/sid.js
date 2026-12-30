@@ -306,7 +306,7 @@
     function responder(r) {
         const { linhas, grupos, mais } = r.consulta;
         const corpo = linhas ? tabela(linhas) : `<table class="sid-lista">${grupos.map(g => `<tr>
-            <td>${escHtml(g.nome)}<small>${lancamentos(g.quantidade)}</small></td>
+            <td>${escHtml(g.nome)}<small>${escHtml(g.detalhe ?? lancamentos(g.quantidade))}</small></td>
             <td>${escHtml(g.moeda || '')} ${formatCurrency(g.valor)}</td></tr>`).join('')}</table>`;
         escrever('sid', `<p>${escHtml(r.resposta)}</p>${corpo}${mais ? `<p>E mais ${mais}.</p>` : ''}`, acoesDoExtrato());
         // Resposta comprida: fica à vista o início, e não o fim.
@@ -422,7 +422,7 @@
         if (!conversa.children.length) {
             const linhas = porGravar().length;
             escrever('sid', `<p>Olá, sou a SID.</p><p>Anexe um extrato: eu leio, converto para o formato do MyFinance e categorizo com base no seu histórico.</p>
-                <p>Também respondo, corrijo e lanço. Por exemplo: “quanto gastei este mês por categoria?”, “tudo que for Uber é Transporte” ou “gastei 25 euros no almoço hoje”.</p>
+                <p>Também respondo sobre todo o MyFinance, corrijo e lanço. Por exemplo: “quanto gastei este mês por categoria?”, “quanto tenho investido?”, “tudo que for Uber é Transporte” ou “gastei 25 euros no almoço hoje”.</p>
                 ${linhas ? `<p>Tem ${lancamentos(linhas)} em revisão por gravar.</p>` : ''}`,
                 [['Anexar extrato', () => ficheiro.click(), true], ...acoesDoExtrato()]);
         }

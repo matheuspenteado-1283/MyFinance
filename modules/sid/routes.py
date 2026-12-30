@@ -10,7 +10,7 @@ from modules.extratos.moeda import normalizar as normalizar_moeda
 
 from modules.receitas_mensais.db import get_receitas_mensais
 
-from . import bp, consultas, db, hermes, lancar
+from . import areas_dados, bp, consultas, db, hermes, lancar
 from .comandos import interpretar
 from .operacoes import (
     OperacaoInvalida, alterar, confirmar_sugestoes, descrever_filtro, descrever_mudanca, dia_br, filtrar, mes_br,
@@ -18,7 +18,8 @@ from .operacoes import (
 )
 
 _MAX_LANCAMENTOS = 5000
-AJUDA = ('Não percebi bem o pedido. Pode perguntar, por exemplo, “quanto gastei em Mercado este mês?”, '
+AJUDA = ('Não percebi bem o pedido. Pode perguntar, por exemplo, “quanto gastei em Mercado este mês?” ou '
+         '“quanto tenho investido?”, '
          'corrigir com “tudo que for Uber é Transporte”, “a moeda é BRL”, “coloca tudo na conta Itaú” ou '
          '“coloca Viagem a Roma nos comentários”, ou lançar com “25 euros de almoço hoje”.')
 
@@ -143,7 +144,8 @@ def mensagem():
     if op['acao'] in ('gravar', 'desfazer'):
         return jsonify({'acao': op['acao']})
     if op['acao'] == 'consultar':
-        return jsonify(_consultar(user, op, corpo, linhas))
+        return jsonify(areas_dados.responder(user, op, ctx, _hoje(corpo)) if op.get('area')
+                       else _consultar(user, op, corpo, linhas))
     if op['acao'] == 'lancar':
         return jsonify(_propor_lancamento(user, op['lancamento'], corpo, ctx))
     if linhas:

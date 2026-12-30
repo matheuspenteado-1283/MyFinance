@@ -16,6 +16,9 @@ from modules.extratos.moeda import normalizar as normalizar_moeda
 ACOES = {'consultar', 'lancar', 'alterar', 'excluir', 'confirmar_sugestoes', 'gravar', 'desfazer', 'conversa'}
 MEDIDAS = ('lista', 'total', 'quantidade', 'maiores')
 AGRUPAR = ('categoria', 'mes', 'conta', 'moeda')
+# O resto do app, só para consulta. "lancamentos" são as despesas e receitas.
+AREAS = ('planejamento', 'investimentos', 'reservas', 'trader', 'impostos', 'aliquotas', 'emprestimos', 'saldo',
+         'patrimonio', 'contas', 'categorias', 'cadastros')
 _MES = re.compile(r'^\d{4}-(0[1-9]|1[0-2])$')
 # Abaixo dos 120 s do servidor. O que ficar sem cotação recalcula-se em Despesas Mensais.
 _LIMITE_COTACOES = 60
@@ -51,6 +54,11 @@ def validar(op, ctx):
     filtro = _validar_filtro(op.get('filtro') or {}, ctx)
     if acao == 'confirmar_sugestoes':
         return {'acao': acao, 'filtro': filtro or {'todos': True}}
+    if acao == 'consultar' and op.get('area') not in (None, '', 'lancamentos'):
+        if op['area'] not in AREAS:
+            raise OperacaoInvalida('Não percebi que parte do MyFinance quer consultar.')
+        return {'acao': acao, 'area': op['area'], 'filtro': filtro, 'pagos': op.get('pagos') is True,
+                'por': op.get('por') if op.get('por') in (*AGRUPAR, 'tipo', 'ativo') else None}
     if acao == 'consultar':
         return {'acao': acao, 'filtro': filtro or {'todos': True},
                 'medida': op.get('medida') if op.get('medida') in MEDIDAS else 'lista',

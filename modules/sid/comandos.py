@@ -204,7 +204,7 @@ def interpretar(mensagem, ctx, hoje=None):
     """Operação correspondente ao pedido, ou None se não o entender com segurança."""
     hoje = hoje or datetime.date.today()
     # Importados aqui porque ambos usam as funções deste módulo.
-    from . import lancar, perguntas
+    from . import areas, lancar, perguntas
     simples = normalizar_texto(mensagem).strip(' .!?')
     op = perguntas.interpretar(simples, ctx, hoje) or lancar.interpretar(mensagem, ctx, hoje)
     if op:
@@ -242,6 +242,10 @@ def interpretar(mensagem, ctx, hoje=None):
     for c in reversed(list(_CONECTOR.finditer(s))):
         destino = _destino(s[c.end():], ctx, hoje)
         if destino:
+            # "Saldo em novembro" é uma pergunta, não um pedido para mudar o período.
+            consulta = set(destino) == {'mes'} and areas.interpretar(simples, ctx, hoje, False, solta=True)
+            if consulta:
+                return consulta
             return _alteracao(s[:c.start()], destino, ctx, hoje)
     return perguntas.interpretar(simples, ctx, hoje, solta=True)
 

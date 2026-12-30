@@ -134,6 +134,15 @@ const EXTRATO = 'Data,Descrição,Valor\n03/11/2026,DROGASIL,-62.90\n04/11/2026,
     await foto('sid-8-categorias');
 
     // Lançamento novo: propõe, espera a confirmação e aparece na tabela
+    // O resto do app
+    await escrever('Quanto tenho investido?');
+    assert.match(await ultima(), /BRL 1\.000,00 e EUR 500,00 \(ao todo, EUR 660,00/);
+    assert.match(await ultima(), /ETF · Corretora/);
+    await foto('sid-10-investimentos');
+    await escrever('como está o meu orçamento em 11/2026?');
+    assert.match(await ultima(), /planejado EUR 405,00/);
+    await foto('sid-11-planejamento');
+
     await escrever('gastei 12,50 reais no Almoço Teste em 09/11/2026');
     assert.match(await ultima(), /Almoço Teste: BRL 12,50, data 09\/11\/2026/);
     await foto('sid-9-lancar');

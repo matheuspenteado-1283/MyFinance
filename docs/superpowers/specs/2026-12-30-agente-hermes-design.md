@@ -139,7 +139,11 @@ dele, e depois faz as correções em massa que ele pedir por escrito.
   - **Consulta** despesas e receitas: lista, total, quantidade e maiores, por categoria, mês, conta ou moeda. A pergunta
     vira um filtro e é o app que consulta o banco. O Hermes não vê os lançamentos nem a resposta.
   - **Lança** despesas e receitas novas ("gastei 25 euros no almoço hoje"), sempre depois de o usuário confirmar.
-  - **Por ligar:** cadastros, planejamento, impostos, empréstimos, investimentos, reservas, trader e relatórios.
+  - **Consulta o resto do app** (`modules/sid/areas.py` entende, `areas_dados.py` responde): planejamento, investimentos,
+    reservas, trader, impostos, empréstimos, saldo do mês, patrimônio, contas e categorias. Usa as mesmas funções das
+    telas, para os números serem iguais. As moedas somam-se à parte, e o total em EUR usa a cotação do dia.
+  - Das contas lê só o nome e a moeda. Número, senha, dados de acesso e comentários nunca são lidos.
+  - **Por ligar:** criar e alterar nessas partes, uma de cada vez e sempre com confirmação; médias; repetidos; por pessoa.
 - Se o Hermes responder em texto corrido, o app pede-lhe uma vez o formato certo, dentro dos mesmos 45 segundos.
 - Muda categoria, moeda, conta, período, tipo, divisão e comentário. Descrição, data e valor não se alteram pelo chat.
 - Quando o Hermes falha, a SID diz o motivo: demorou, recusou (com o código), sem ligação ou resposta ilegível.
