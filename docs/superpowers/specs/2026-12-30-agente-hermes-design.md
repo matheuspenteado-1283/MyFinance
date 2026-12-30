@@ -6,7 +6,7 @@
 
 ## 1. Objetivo
 
-Cada usuário envia o extrato e recebe os lançamentos convertidos e já categorizados, com base
+Cada usuário envia o extrato e recebe os lançamentos lidos na moeda certa e já categorizados, com base
 no que ele próprio lançou. O agente continua na VPS, no Hermes, e a skill dele melhora com o uso.
 
 **Sucesso é:**
@@ -18,6 +18,7 @@ no que ele próprio lançou. O agente continua na VPS, no Hermes, e a skill dele
 **Falha, mesmo que funcione tecnicamente:**
 
 - Um lançamento gravado na conta errada.
+- Um valor gravado na moeda errada, ou convertido com um câmbio inventado.
 - Nome de pessoa, IBAN, valor ou saldo enviado ao agente.
 - A importação de extratos parar porque a VPS caiu.
 
@@ -30,12 +31,14 @@ no que ele próprio lançou. O agente continua na VPS, no Hermes, e a skill dele
 | D1 | O agente fica na VPS, no Hermes, para continuar a aprender | Matheus |
 | D2 | Só a descrição limpa do lançamento sai do app | Matheus |
 | D3 | Os lançamentos são gravados diretamente no banco, como o agente faz hoje | Matheus |
-| D4 | Quem executa a gravação é o MyFinance, não o Hermes | Proposta |
-| D5 | O que é de cada usuário fica no banco do MyFinance; o que é geral fica na skill | Proposta |
-| D6 | Mudanças na skill esperam a aprovação do Matheus | Proposta |
-| D7 | Categorização primeiro, conversão depois | Proposta |
+| D4 | O lançamento fica na moeda da despesa; não se converte sempre para EUR | Matheus |
+| D5 | Sem classificação segura fica "Não Categorizado", com uma sugestão para o usuário confirmar | Matheus |
+| D6 | Quem executa a gravação é o MyFinance, não o Hermes | Proposta |
+| D7 | O que é de cada usuário fica no banco do MyFinance; o que é geral fica na skill | Proposta |
+| D8 | Mudanças na skill esperam a aprovação do Matheus | Proposta |
+| D9 | Categorização primeiro, conversão depois | Proposta |
 
-**Porquê de D4.** O agente recebe texto vindo de extratos, que são conteúdo de terceiros. Se ele
+**Porquê de D6.** O agente recebe texto vindo de extratos, que são conteúdo de terceiros. Se ele
 tivesse a senha do banco, um erro ou uma descrição maliciosa poderia afetar as contas de todos.
 O app já sabe quem está logado e já evita duplicados ao gravar.
 
@@ -51,7 +54,7 @@ O app já sabe quem está logado e já evita duplicados ao gravar.
 
 ```text
 Usuário          MyFinance                                Hermes (VPS)
-  | extrato  -->  1. lê o arquivo e converte para EUR
+  | extrato  -->  1. lê o arquivo e identifica a moeda
   |               2. aplica correções e histórico DELE
   | <-- tabela    3. mostra a revisão de imediato
   |               4. limpa as descrições que faltam -->  5. usa a skill e devolve
@@ -71,7 +74,20 @@ uma chamada lenta não esgota o limite de 120 s do servidor.
 2. **Histórico do usuário:** categoria mais usada por ele para a mesma descrição em
    `despesas_mensais`. Só vale se pelo menos 80% dos lançamentos iguais tiverem essa categoria.
 3. **Hermes:** só para o que sobrar.
-4. **Sem resposta segura:** fica "Não Categorizado" e destacado.
+4. **Sem resposta segura:** a categoria gravada é "Não Categorizado", com uma sugestão ao lado.
+
+O Hermes devolve, por lançamento, uma categoria, a confiança e até 2 alternativas:
+
+| Situação | Categoria | O que o usuário vê |
+|---|---|---|
+| Origem 1 ou 2 | Preenchida | Origem "Seu histórico" |
+| Hermes com confiança alta | Preenchida | "Agente · confirmar" |
+| Hermes sem confiança suficiente | **Não Categorizado** | "Sugestão: Transporte?" com o botão Confirmar |
+| Não enviado ao Hermes (transferências) | **Não Categorizado** | Sugestão tirada do lançamento mais parecido no histórico dele, se houver |
+
+Uma sugestão só vira categoria quando o usuário confirma. Se ele gravar sem confirmar, o lançamento
+fica "Não Categorizado". Confirmar ou escolher outra conta como correção e é lembrado na próxima vez.
+O limite de confiança é afinado com o conjunto de avaliação da secção 5.
 
 O app só aceita uma categoria que exista na lista do próprio usuário (`cad_despesas` ou
 `cad_receitas`). Qualquer outra resposta do agente é descartada.
@@ -79,17 +95,36 @@ O app só aceita uma categoria que exista na lista do próprio usuário (`cad_de
 ### 4.2 O que o usuário vê
 
 ```text
-Data   Descrição          Valor    Categoria      Origem
-03/12  Continente        -45,20    Supermercado   Seu histórico
-04/12  Farmácia Central  -12,90    Saúde          Agente · confirmar
-05/12  TRF 88231        -300,00    ?              Escolha você
+Data   Descrição         Valor          Categoria          Origem
+03/12  Continente        EUR   -45,20   Supermercado       Seu histórico
+04/12  Drogasil          BRL   -62,90   Saúde              Agente · confirmar
+05/12  Viva Aveiro       EUR   -18,00   Não Categorizado   Sugestão: Transporte?  [Confirmar]
+06/12  TRF 88231         BRL  -300,00   Não Categorizado   Escolha você
 ```
+
+#### 4.2.1 Moeda
+
+O valor, a divisão entre pagadores e a gravação ficam na **moeda da despesa**. A moeda é identificada
+nesta ordem:
+
+1. Coluna de moeda ou símbolo no próprio lançamento.
+2. Moeda declarada no extrato (cabeçalho, OFX, CAMT).
+3. Moeda da conta bancária escolhida (campo novo e opcional no cadastro de contas).
+4. Hermes, só com a amostra mascarada do formato, que mantém os símbolos. O usuário confirma.
+5. Sem resposta, o app **pergunta**. Não assume nenhuma moeda.
+
+Numa compra no estrangeiro, vale a moeda em que o banco cobrou.
+
+**Equivalente em EUR.** O painel, o budget e os relatórios somam hoje a coluna `valor_eur`. O app continua
+a calculá-la como informação auxiliar, só para esses totais. Não substitui o valor da despesa e, na
+revisão, só aparece quando a moeda não é EUR. Se a cotação falhar, o campo fica vazio, com aviso, e pode
+ser recalculado depois. Um total que dependa dele mostra que está incompleto.
 
 ### 4.3 Gravação direta
 
 - **Início:** o usuário confere a tabela e grava com um clique, como hoje.
 - **Entrega 3:** opção por usuário, desligada de início, "gravar direto o que já confirmei antes".
-  Só vale para as origens 1 e 2, com conta bancária escolhida e data reconhecida.
+  Só vale para as origens 1 e 2, com conta bancária escolhida e data e moeda reconhecidas.
   Sugestões do Hermes passam sempre pela revisão.
 - Cada importação automática pode ser desfeita com um clique.
 
@@ -100,7 +135,7 @@ Data   Descrição          Valor    Categoria      Origem
 | Descrição limpa, por exemplo "CONTINENTE PALMELA" | E-mail ou identificação do usuário |
 | Lista de categorias do usuário | Valor, saldo, data, conta bancária |
 | Se é despesa ou receita | Nome de pessoa, IBAN, NIF, CPF, cartão, telefone |
-| Amostra mascarada do formato (só na conversão) | O extrato |
+| Amostra mascarada do formato, com símbolos de moeda (só na conversão) | O extrato |
 
 Regras da limpeza:
 
@@ -172,11 +207,14 @@ Problemas encontrados no código que comprometem o aprendizado ou a separação 
       `categorias_aprendidas` nem `extrato_importacoes`).
 - [ ] Confirmar ou descartar uma importação não verifica o dono
       (`/extratos/importacoes/<id>/confirmar` e `/descartar`).
+- [ ] A consolidação por tipo de despesa cruza as categorias de todos os usuários
+      (`get_consolidacao_tipo_despesa`). Quando dois têm a mesma categoria, os totais saem multiplicados.
+- [ ] O total anual soma valores de moedas diferentes (`consolidar_despesas_anuais`).
 - [ ] Remover `/api/fix_email_migration`, que deixa um usuário logado tomar os cadastros de outro.
 
 **Pronto quando:** testes com dois usuários mostram que um não altera nem apaga nada do outro.
 
-### Entrega 1: categorizar com os dados do próprio usuário
+### Entrega 1: moeda certa e categorias com os dados do próprio usuário
 
 Não depende da VPS.
 
@@ -184,10 +222,16 @@ Não depende da VPS.
       importação. Hoje é aberta uma ligação ao banco por lançamento.
 - [ ] Correspondência previsível: igual primeiro; depois a regra mais longa contida na descrição.
       Hoje ganha a primeira que o banco devolver.
-- [ ] Coluna "Origem" na revisão.
+- [ ] Coluna "Origem" na revisão, com sugestão e botão Confirmar para os "Não Categorizado".
+- [ ] Moeda pela ordem da secção 4.2.1. Hoje, sem indicação, o app assume BRL no leitor de planilhas, e o
+      nome do arquivo pode sobrepor-se à moeda que está no extrato.
+- [ ] Moeda no cadastro de contas bancárias.
+- [ ] Falha de cotação deixa de valer 1,0 (`exchange_api.py`). Hoje, sem resposta do serviço, R$ 100 viram
+      € 100 sem aviso.
 - [ ] Medição: por importação, quantos lançamentos cada origem resolveu e quantos foram corrigidos.
 
-**Pronto quando:** um lançamento repetido chega com a categoria do histórico, e os números ficam registados.
+**Pronto quando:** um lançamento repetido chega com a categoria do histórico; um extrato em BRL é gravado em
+BRL; um extrato sem moeda pergunta em vez de assumir; e uma falha de cotação nunca gera um valor em EUR.
 
 ### Entrega 2: ligar o Hermes
 
@@ -197,6 +241,7 @@ Não depende da VPS.
 - [ ] `modules/hermes/sanitizer.py`, com testes que falham se passar IBAN, NIF, CPF, e-mail, número longo,
       transferência ou nome registado.
 - [ ] `POST /extratos/categorizar`, chamado pela tela depois de a tabela aparecer.
+- [ ] Confiança baixa mantém "Não Categorizado" e mostra a sugestão para confirmar.
 - [ ] Validação da resposta: formato certo, categoria da lista do usuário e só para linhas pedidas.
 - [ ] Tabela `categorizacao_eventos`: sugestão, escolha final e versão da skill, por usuário.
 - [ ] Limite diário por usuário, para controlar o custo.
@@ -215,10 +260,10 @@ aprovada, um terceiro usuário recebe a sugestão certa.
 
 ### Entrega 4: conversão de bancos desconhecidos
 
-A versão nova da conversão existe e passa nos 10 testes, mas a tela não a usa. Falta-lhe converter para
-EUR, categorizar e gravar.
+A versão nova da conversão existe e passa nos 10 testes, mas a tela não a usa. Falta-lhe identificar
+a moeda (assume EUR ou BRL), calcular o equivalente em EUR, categorizar e gravar.
 
-- [ ] Completar o câmbio, a categoria e a gravação no fluxo novo (`/extratos/importar`).
+- [ ] Completar a moeda, o equivalente em EUR, a categoria e a gravação no fluxo novo (`/extratos/importar`).
 - [ ] O Hermes passa a identificar as colunas de um formato novo, só com a amostra mascarada, no lugar da
       chamada direta em `modules/extratos/induction.py`. O cálculo continua no app.
 - [ ] Comparar o fluxo novo com o antigo nos mesmos extratos antes de trocar a tela.
