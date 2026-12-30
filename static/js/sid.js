@@ -1,4 +1,5 @@
-// SID: chat do agente. Lê extratos anexados e faz correções em massa.
+// SID: chat do agente. Lê extratos anexados, responde a perguntas, corrige em massa e lança.
+// Só altera dados depois de perguntar e de o usuário confirmar.
 // O extrato em curso é o mesmo da tela de revisão (parsedTransactions): o que muda num lado aparece no outro.
 (() => {
     const $ = id => document.getElementById(id);
@@ -9,6 +10,7 @@
     let pedidoPendente = '';    // texto enviado junto com o anexo
     let desfazer = null;        // () => Promise: repõe a última correção
     let conta = '';
+    let perguntou = false;      // a última mensagem da SID espera um sim ou não
 
     const plural = (n, um, varios) => `${n} ${n === 1 ? um : varios}`;
     const lancamentos = n => plural(n, 'lançamento', 'lançamentos');
@@ -23,6 +25,7 @@
         msg.className = `sid-msg ${quem} ${classe}`;
         msg.innerHTML = html;
         conversa.append(msg);
+        if (quem === 'sid') perguntou = [...msg.querySelectorAll('p')].some(p => /\?(\s|$)/.test(p.textContent.trim()));
         const visiveis = acoes.filter(Boolean);
         if (visiveis.length) {
             const barra = document.createElement('div');
@@ -219,7 +222,8 @@
     // ── Pedidos ──────────────────────────────────────────────────────────────
     function operar(operacao, rotulo) {
         escrever('eu', escHtml(rotulo));
-        return executar({ operacao });
+        // Chamado só por botões: o clique já é a confirmação.
+        return executar({ operacao, confirmado: true });
     }
 
     function mandar(texto) {
@@ -227,22 +231,58 @@
         return executar({ mensagem: texto });
     }
 
+    // Regra do app: a SID pergunta antes de alterar. O sim tanto vale no botão como por escrito,
+    // mas só um sim simples: "sim, menos os de novembro" é um pedido novo.
+    const SIM = new Set('sim s ok okay pode podes confirmo confirma confirmado confirmar autorizo autorizado claro isso mesmo certo avanca avance segue seguir faz faca fazer por favor'.split(' '));
+    const NAO = new Set('nao n quero cancela cancelar cancele deixa deixe esquece esqueca obrigado obrigada para nada'.split(' '));
+
+    function respondeu(texto) {
+        const botoes = [...conversa.querySelectorAll('.sid-acoes button')];
+        const igual = perguntou && botoes.find(b => semAcentos(b.textContent) === semAcentos(texto));
+        if (igual) {
+            // Os botões de moeda e de conta já escrevem a escolha na conversa.
+            if (/^(lancar|gravar|alterar|retirar|desfazer|cancelar|nao|sim)/.test(semAcentos(texto))) escrever('eu', escHtml(texto));
+            igual.click();
+            return true;
+        }
+        const palavras = semAcentos(texto).split(/[^a-z]+/).filter(Boolean);
+        if (!palavras.length || /\d/.test(texto)) return false;
+        const principais = botoes.filter(b => b.className === 'principal');
+        // "pode gravar" responde a um botão "Gravar ..."; a outra pergunta, não.
+        const verbo = principais.length === 1 ? semAcentos(principais[0].textContent).split(' ')[0].slice(0, 5) : '';
+        const sim = palavras.some(p => p !== 'por' && p !== 'favor')
+            && palavras.every(p => SIM.has(p) || (perguntou && verbo.length > 3 && p.startsWith(verbo.slice(0, 4))));
+        const nao = !sim && /^(nao|n|cancel|deix|esque)/.test(palavras[0]) && palavras.every(p => NAO.has(p));
+        if (!sim && !nao) return false;
+        const esperava = perguntou;
+        escrever('eu', escHtml(texto));
+        if (!esperava) dizer('Não tenho nada à espera da sua confirmação.', acoesDoExtrato());
+        else if (nao) {
+            const cancelar = botoes.find(b => /^(Cancelar|Não)$/.test(b.textContent));
+            if (cancelar) cancelar.click(); else dizer('Está bem, não mudei nada.', acoesDoExtrato());
+        } else if (principais.length === 1) principais[0].click();
+        else dizer('Preciso que escolha uma das opções ou escreva o que quer.', acoesDoExtrato());
+        return true;
+    }
+    const semAcentos = t => t.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim();
+
     async function executar(corpo) {
-        let seguinte = null;
         await trabalhar('A tratar do pedido...', async pronto => {
             guardarEdicoesDaRevisao();
             const antes = porGravar();
             const copia = structuredClone(parsedTransactions);
-            const r = await pedir('/api/sid/mensagem', { ...corpo, lancamentos: antes });
+            const r = await pedir('/api/sid/mensagem', { ...corpo, ...relogio(), lancamentos: antes });
             pronto();
             if (r.error) return falha(r.error, acoesDoExtrato());
-            if (r.acao === 'gravar') { seguinte = gravar; return; }
+            if (r.acao === 'gravar') return proporGravar();
             if (r.acao === 'desfazer') {
-                if (desfazer) seguinte = desfazer;
+                if (desfazer) dizer('Desfaço a última correção?', [['Desfazer', () => desfazer(), true], ['Cancelar', () => dizer('Ficou tudo como estava.', acoesDoExtrato())]]);
                 else dizer('Não há nenhuma correção para desfazer.', acoesDoExtrato());
                 return;
             }
             if (r.confirmar) return propor(r);
+            if (r.consulta) return responder(r);
+            if (r.novo) return proporLancamento(r);
             if (r.lancamentos) {
                 receber(antes, r.lancamentos);
                 desfazer = async () => {
@@ -255,28 +295,64 @@
             }
             dizer(r.resposta, acoesDoExtrato());
         });
-        if (seguinte) await seguinte();
+    }
+
+    // "Hoje" é o dia de quem escreve, não o do servidor.
+    function relogio() {
+        const d = new Date(), dois = n => String(n).padStart(2, '0');
+        return { hoje: `${d.getFullYear()}-${dois(d.getMonth() + 1)}-${dois(d.getDate())}`, fuso: -d.getTimezoneOffset() };
+    }
+
+    function responder(r) {
+        const { linhas, grupos, mais } = r.consulta;
+        const corpo = linhas ? tabela(linhas) : `<table class="sid-lista">${grupos.map(g => `<tr>
+            <td>${escHtml(g.nome)}<small>${escHtml(g.detalhe ?? lancamentos(g.quantidade))}</small></td>
+            <td>${escHtml(g.moeda || '')} ${formatCurrency(g.valor)}</td></tr>`).join('')}</table>`;
+        escrever('sid', `<p>${escHtml(r.resposta)}</p>${corpo}${mais ? `<p>E mais ${mais}.</p>` : ''}`, acoesDoExtrato());
+        // Resposta comprida: fica à vista o início, e não o fim.
+        const msg = [...conversa.querySelectorAll('.sid-msg.sid')].pop();
+        if (msg.offsetHeight > conversa.clientHeight) conversa.scrollTop += msg.getBoundingClientRect().top - conversa.getBoundingClientRect().top - 8;
+    }
+
+    function proporLancamento(r) {
+        const lancar = categoria => () => trabalhar('A lançar...', async pronto => {
+            const f = await pedir('/api/sid/lancar', { lancamento: { ...r.novo, categoria }, confirmado: true, ...relogio() });
+            pronto();
+            if (f.error) return falha(f.error);
+            // "Desfazer" repõe correções. Aqui não pode desfazer uma anterior por engano.
+            if (f.gravados) desfazer = null;
+            dizer(f.resposta, [f.gravados && ['Ver Despesas Mensais', () => verDespesas(f.periodo)], ...acoesDoExtrato()]);
+            atualizarDespesas();
+        });
+        dizer(r.sugestao ? `${r.resposta} Pelo histórico, sugiro a categoria ${r.sugestao}.` : r.resposta, [
+            r.sugestao && [`Lançar em ${r.sugestao}`, lancar(r.sugestao), true],
+            [r.sugestao ? 'Lançar sem categoria' : 'Lançar', lancar(r.novo.categoria), !r.sugestao],
+            ['Cancelar', () => dizer('Não lancei nada.', acoesDoExtrato())],
+        ]);
     }
 
     function propor(r) {
-        const total = r.confirmar.ids.length;
+        const { total, extrato, operacao } = r.confirmar;
+        const verbo = { confirmar_sugestoes: 'Confirmar', excluir: 'Retirar' }[operacao.acao];
         escrever('sid', `<p>${escHtml(r.resposta)}</p>${tabela(r.exemplos)}
             ${total > r.exemplos.length ? `<p>E mais ${total - r.exemplos.length}.</p>` : ''}`, [
-            [`Alterar ${lancamentos(total)}`, () => trabalhar('A alterar...', async pronto => {
-                const f = await pedir('/api/sid/aplicar', r.confirmar);
+            extrato ? [verbo === 'Confirmar' ? `Confirmar ${plural(total, 'sugestão', 'sugestões')}` : `${verbo || 'Alterar'} ${lancamentos(total)}`,
+                () => executar({ operacao, confirmado: true }), true]
+            : [`Alterar ${lancamentos(total)}`, () => trabalhar('A alterar...', async pronto => {
+                const f = await pedir('/api/sid/aplicar', { ...r.confirmar, confirmado: true });
                 pronto();
                 if (f.error) return falha(f.error);
                 if (f.alteracao_id) desfazer = () => desfazerGravados(f.alteracao_id);
                 dizer(f.resposta, [desfazer && ['Desfazer', () => desfazer()]]);
                 atualizarDespesas();
             }), true],
-            ['Cancelar', () => dizer('Ficou tudo como estava.')],
+            ['Cancelar', () => dizer('Ficou tudo como estava.', acoesDoExtrato())],
         ]);
     }
 
     function desfazerGravados(id) {
         return trabalhar('A desfazer...', async pronto => {
-            const r = await pedir(`/api/sid/desfazer/${id}`);
+            const r = await pedir(`/api/sid/desfazer/${id}`, { confirmado: true });
             desfazer = null;
             pronto();
             if (r.error) return falha(r.error);
@@ -285,12 +361,25 @@
         });
     }
 
+    function proporGravar() {
+        guardarEdicoesDaRevisao();
+        const linhas = porGravar();
+        // Sem extrato ou sem moeda não há o que confirmar: segue a explicação.
+        if (!linhas.length || linhas.some(t => !t.moeda)) {
+            return dizer(linhas.length ? faltaFazer() : 'Não há nenhum extrato por gravar. Anexe um para começar.', acoesDoExtrato());
+        }
+        const n = linhas.filter(semCategoria).length;
+        dizer(`Gravo ${lancamentos(linhas.length)} em Despesas Mensais?${n ? ` ${n === 1 ? '1 fica' : `${n} ficam`} sem categoria.` : ''}`, [
+            [`Gravar ${lancamentos(linhas.length)}`, gravar, true],
+            ['Cancelar', () => dizer('Não gravei nada.', acoesDoExtrato())]]);
+    }
+
     function gravar() {
         guardarEdicoesDaRevisao();
         const linhas = porGravar();
         if (!linhas.length) return dizer('Não há nenhum extrato por gravar. Anexe um para começar.');
         return trabalhar('A gravar...', async pronto => {
-            const r = await pedir('/api/sid/gravar', { lancamentos: linhas });
+            const r = await pedir('/api/sid/gravar', { lancamentos: linhas, confirmado: true });
             pronto();
             if (r.error) return falha(r.error, acoesDoExtrato());
             if (r.gravados === undefined) return dizer(r.resposta, acoesDoExtrato());
@@ -333,7 +422,7 @@
         if (!conversa.children.length) {
             const linhas = porGravar().length;
             escrever('sid', `<p>Olá, sou a SID.</p><p>Anexe um extrato: eu leio, converto para o formato do MyFinance e categorizo com base no seu histórico.</p>
-                <p>Também corrijo lançamentos em massa. Peça, por exemplo, “tudo que for Uber é Transporte”.</p>
+                <p>Também respondo sobre todo o MyFinance, corrijo e lanço. Por exemplo: “quanto gastei este mês por categoria?”, “quanto tenho investido?”, “tudo que for Uber é Transporte” ou “gastei 25 euros no almoço hoje”.</p>
                 ${linhas ? `<p>Tem ${lancamentos(linhas)} em revisão por gravar.</p>` : ''}`,
                 [['Anexar extrato', () => ficheiro.click(), true], ...acoesDoExtrato()]);
         }
@@ -351,6 +440,7 @@
         if (!texto || ocupada) return;
         campo.value = '';
         campo.style.height = '';
+        if (respondeu(texto)) return;
         if (arquivos.length) {
             // A resposta à pergunta da conta também pode ser escrita.
             const c = (window.CONTAS_CACHE || []).find(x => (x.descricao || '').toLowerCase() === texto.toLowerCase());

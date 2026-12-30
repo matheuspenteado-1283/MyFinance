@@ -7,6 +7,8 @@ import unicodedata
 from modules.extratos.categorizer import _normalizar as normalizar_texto
 from modules.extratos.moeda import normalizar as normalizar_moeda
 
+from . import datas
+
 _MESES = ['janeiro', 'fevereiro', 'marco', 'abril', 'maio', 'junho', 'julho',
           'agosto', 'setembro', 'outubro', 'novembro', 'dezembro']
 _RE_MES = (r'(?:(?P<m>0?[1-9]|1[0-2])[/-](?P<a>20\d\d)|(?P<a2>20\d\d)-(?P<m2>0[1-9]|1[0-2])'
@@ -31,11 +33,11 @@ def _mes(m, hoje):
     return f'{ano}-{mes:02d}'
 
 
-def _sem_ruido(texto):
+def _sem_ruido(texto, ruido=_RUIDO):
     palavras = texto.strip(' .,;:!?').split()
-    while palavras and palavras[0] in _RUIDO:
+    while palavras and palavras[0] in ruido:
         palavras.pop(0)
-    while palavras and palavras[-1] in _RUIDO:
+    while palavras and palavras[-1] in ruido:
         palavras.pop()
     return ' '.join(palavras)
 
@@ -83,7 +85,7 @@ def _destino(texto, ctx, hoje):
     return None
 
 
-def _filtro(texto, ctx, hoje, campo=None):
+def _filtro(texto, ctx, hoje, campo=None, ruido=_RUIDO):
     """De quais lançamentos fala a frase. {} quando ela não o diz."""
     f = {}
     s = f' {texto} '
@@ -109,9 +111,23 @@ def _filtro(texto, ctx, hoje, campo=None):
     m = tirar(rf'(?:abaixo de|menor(?:es)? (?:que|do que)|menos de|ate) (?:r\$|€|us\$)? ?{_NUMERO}')
     if m:
         f['valor_max'] = float(m.group(1).replace(',', '.'))
-    m = tirar(rf'(?:(?:de|em|do|no) )?(?:mes de |periodo (?:de )?)?{_RE_MES}')
+    data = datas.achar(s, hoje)
+    if data:
+        inicio, fim, quando = data
+        # "gravados hoje" é o dia em que entraram no app; "de hoje" é a data da despesa.
+        gravado = 'de' in quando and re.search(
+            r'(?<!\w)(?:(?:foram|que) )*(?:gravad|gravei|gravou|lancou|lancad|lancei|importad|importei|adicionad|registad|registrad|inserid)'
+            r'\w* *$', s[:inicio])
+        if gravado:
+            inicio, quando = gravado.start(), {f'gravado_{k}': v for k, v in quando.items()}
+        s = s[:inicio] + ' ' + s[fim:]
+        f.update(quando)
+    m = 'mes' not in f and tirar(rf'(?:(?:de|em|do|no) )?(?:mes de |periodo (?:de )?)?{_RE_MES}')
     if m:
         f['mes'] = _mes(m, hoje)
+    m = not {'mes', 'ano', 'de'} & set(f) and tirar(r'(?:em|de|do ano de|no ano de|ano de) (20\d\d)')
+    if m:
+        f['ano'] = m.group(1)
     for nome, opcoes in (('categoria', ctx['despesas'] + ctx['receitas']), ('conta', ctx['contas'])):
         for o in sorted(opcoes, key=len, reverse=True):
             if tirar(rf'(?:d?[ao] |n[ao] )?{nome} {re.escape(normalizar_texto(o))}'):
@@ -131,7 +147,7 @@ def _filtro(texto, ctx, hoje, campo=None):
         nomes = {'mes': 'periodo|mes', 'divisao': 'divisao'}.get(campo, campo)
         if re.fullmatch(rf'\s*(?:a |o )?(?:{nomes})(?: (?:de|dos|das|do|da)(?: .*)?)?\s*', s):
             s, tudo = re.sub(rf'^\s*(?:a |o )?(?:{nomes})', '', s), True
-    resto = _sem_ruido(s)
+    resto = _sem_ruido(s, ruido)
     if resto and 'texto' not in f:
         f['texto'] = resto
     if not f and tudo:
@@ -155,12 +171,18 @@ _PEDIDOS_COMENTARIO = [re.compile(p) for p in (
 _OUTRO_PEDIDO = re.compile(r'(?:,| e) (?:.* )?(?:categori|moeda|conta(?!\w)|periodo|divid)')
 
 
+def dobrar(mensagem):
+    """(original limpo, versão sem acentos e em minúsculas), letra a letra: as posições coincidem."""
+    original = ' '.join(unicodedata.normalize('NFC', str(mensagem)).split()).strip(' .')
+    com_margem = f' {original} '
+    return original, ''.join(
+        '=' if c in 'éÉ' and com_margem[i] == ' ' == com_margem[i + 2]
+        else unicodedata.normalize('NFD', c)[0].lower()[:1] for i, c in enumerate(original))
+
+
 def _comentario(mensagem, ctx, hoje):
     """(fala de comentários?, operação ou None). O texto a escrever sai tal como o usuário o pôs."""
-    original = ' '.join(unicodedata.normalize('NFC', str(mensagem)).split()).strip(' .')
-    # Letra a letra, para que as posições coincidam com as do original.
-    s = ''.join('=' if c in 'éÉ' and f' {original} '[i] == ' ' == f' {original} '[i + 2]
-                else unicodedata.normalize('NFD', c)[0].lower()[:1] for i, c in enumerate(original))
+    original, s = dobrar(mensagem)
     if not re.search(r'(?<!\w)comentarios?(?!\w)', re.sub(r'["“][^"“”]*["”]', '', s)):
         return False, None
     if _OUTRO_PEDIDO.search(re.sub(r'["“][^"“”]*["”]', '', s)):
@@ -181,6 +203,12 @@ def _comentario(mensagem, ctx, hoje):
 def interpretar(mensagem, ctx, hoje=None):
     """Operação correspondente ao pedido, ou None se não o entender com segurança."""
     hoje = hoje or datetime.date.today()
+    # Importados aqui porque ambos usam as funções deste módulo.
+    from . import areas, lancar, perguntas
+    simples = normalizar_texto(mensagem).strip(' .!?')
+    op = perguntas.interpretar(simples, ctx, hoje) or lancar.interpretar(mensagem, ctx, hoje)
+    if op:
+        return op
     fala_de_comentarios, op = _comentario(mensagem, ctx, hoje)
     if fala_de_comentarios:
         return op
@@ -214,8 +242,12 @@ def interpretar(mensagem, ctx, hoje=None):
     for c in reversed(list(_CONECTOR.finditer(s))):
         destino = _destino(s[c.end():], ctx, hoje)
         if destino:
+            # "Saldo em novembro" é uma pergunta, não um pedido para mudar o período.
+            consulta = set(destino) == {'mes'} and areas.interpretar(simples, ctx, hoje, False, solta=True)
+            if consulta:
+                return consulta
             return _alteracao(s[:c.start()], destino, ctx, hoje)
-    return None
+    return perguntas.interpretar(simples, ctx, hoje, solta=True)
 
 
 def _alteracao(quais, mudar, ctx, hoje):

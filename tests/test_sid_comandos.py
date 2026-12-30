@@ -61,7 +61,7 @@ def test_excluir():
     assert op('apaga') is None
 
 
-@pytest.mark.parametrize('frase', ['', 'olá', 'quanto gastei este mês?', 'Uber é Astronomia',
+@pytest.mark.parametrize('frase', ['', 'olá', 'Uber é Astronomia',
                                    'troca a categoria Inexistente para Lazer', 'bom dia SID'])
 def test_nao_inventa(frase):
     assert op(frase) is None
@@ -160,3 +160,131 @@ def test_comentario_vazio_so_vale_sozinho():
     # Um campo vazio a mais na resposta do Hermes não pode apagar comentários.
     op = {'acao': 'alterar', 'filtro': TODOS, 'mudar': {'categoria': 'Transporte', 'comentario': ''}}
     assert validar(op, CTX)['mudar'] == {'categoria': 'Transporte'}
+
+
+@pytest.mark.parametrize('frase,filtro,medida,por', [
+    ('Quais lançamentos foram feitos hoje?', {'de': '2026-12-30', 'ate': '2026-12-30'}, 'lista', None),
+    ('quais lançamentos foram gravados hoje', {'gravado_de': '2026-12-30', 'gravado_ate': '2026-12-30'}, 'lista', None),
+    ('Quanto gastei em Transporte em novembro?', {'categoria': 'Transporte', 'mes': '2026-11', 'tipo': 'despesa'}, 'total', None),
+    ('quanto gastei com Uber este mês', {'texto': 'uber', 'mes': '2026-12', 'tipo': 'despesa'}, 'total', None),
+    ('quanto gastei ontem?', {'de': '2026-12-29', 'ate': '2026-12-29', 'tipo': 'despesa'}, 'total', None),
+    ('quanto gastei no mês passado por categoria?', {'mes': '2026-11', 'tipo': 'despesa'}, 'total', 'categoria'),
+    ('quanto gastei por mês em 2026', {'ano': '2026', 'tipo': 'despesa'}, 'total', 'mes'),
+    ('onde gastei mais este mês?', {'mes': '2026-12', 'tipo': 'despesa'}, 'total', 'categoria'),
+    ('quantos lançamentos estão sem categoria?', {'sem_categoria': True}, 'quantidade', None),
+    ('quais foram as maiores despesas de novembro', {'mes': '2026-11', 'tipo': 'despesa'}, 'maiores', None),
+    ('qual foi a despesa mais cara do ano passado?', {'ano': '2025', 'tipo': 'despesa'}, 'maiores', None),
+    ('quanto recebi este ano?', {'ano': '2026', 'tipo': 'receita'}, 'total', None),
+    ('mostra os lançamentos da conta Itaú nos últimos 7 dias', {'conta': 'Itaú', 'de': '2026-12-24', 'ate': '2026-12-30'}, 'lista', None),
+    ('quais lançamentos têm o comentário SID-301226?', {'texto': 'sid-301226'}, 'lista', None),
+    ('lista as despesas acima de 100', {'valor_min': 100.0, 'tipo': 'despesa'}, 'lista', None),
+    ('quais compras fiz no dia 05/12/2026', {'de': '2026-12-05', 'ate': '2026-12-05', 'tipo': 'despesa'}, 'lista', None),
+    ('gastos de 01/12/2026 a 15/12/2026', {'de': '2026-12-01', 'ate': '2026-12-15', 'tipo': 'despesa'}, 'lista', None),
+    ('o que eu gastei hoje?', {'de': '2026-12-30', 'ate': '2026-12-30', 'tipo': 'despesa'}, 'lista', None),
+    ('Quanto eu já gastei esse mês?', {'mes': '2026-12', 'tipo': 'despesa'}, 'total', None),
+    ('quanto gastei essa semana', {'de': '2026-12-28', 'ate': '2026-12-30', 'tipo': 'despesa'}, 'total', None),
+    ('quais lançamentos o agente gravou hoje?', {'gravado_de': '2026-12-30', 'gravado_ate': '2026-12-30'}, 'lista', None),
+    ('qual é a minha renda este mês?', {'mes': '2026-12', 'tipo': 'receita'}, 'lista', None),
+    ('lançamentos de hoje', {'de': '2026-12-30', 'ate': '2026-12-30'}, 'lista', None),
+    ('quais lançamentos existem?', {'todos': True}, 'lista', None),
+])
+def test_perguntas(frase, filtro, medida, por):
+    assert pedido(frase) == {'acao': 'consultar', 'filtro': filtro, 'medida': medida, 'por': por}
+    validar(pedido(frase), CTX)
+
+
+@pytest.mark.parametrize('frase,texto', [
+    ('Você não consulta os dados?', 'Consulto'), ('o que você sabe fazer?', 'Consulto'),
+    ('gasto médio por mês', 'médias'), ('tem algum lançamento duplicado?', 'repetidos'),
+    ('qual a cotação do euro hoje?', 'cotações'), ('quanto gastou o Rui?', 'por pessoa')])
+def test_diz_o_que_sabe_e_o_que_nao_sabe(frase, texto):
+    o = pedido(frase)
+    assert o['acao'] == 'conversa' and texto in o['resposta']
+
+
+def test_correcao_por_dia():
+    assert pedido('muda os comentários dos lançamentos gravados hoje para SID-1') == {
+        'acao': 'alterar', 'mudar': {'comentario': 'SID-1'},
+        'filtro': {'gravado_de': '2026-12-30', 'gravado_ate': '2026-12-30'}}
+
+
+@pytest.mark.parametrize('campo,valor', [('de', 'hoje'), ('ate', '2026-13-01'), ('ano', '26'), ('gravado_de', 5)])
+def test_datas_invalidas_sao_recusadas(campo, valor):
+    with pytest.raises(OperacaoInvalida):
+        validar({'acao': 'consultar', 'filtro': {campo: valor}}, CTX)
+
+
+@pytest.mark.parametrize('frase,novo', [
+    ('gastei 25 euros no almoço hoje', {'descricao': 'Almoço', 'valor': 25.0, 'moeda': 'EUR', 'data': '2026-12-30'}),
+    ('Lança R$ 1.234,56 de Aluguel na conta Itaú', {'descricao': 'Aluguel', 'valor': 1234.56, 'moeda': 'BRL', 'conta': 'Itaú'}),
+    ('lança uma despesa de 12,50€ de táxi ontem na categoria Transporte',
+     {'descricao': 'Táxi', 'valor': 12.5, 'moeda': 'EUR', 'data': '2026-12-29', 'categoria': 'Transporte'}),
+    ('paguei 40 euros de gasolina em 05/12/2026', {'descricao': 'Gasolina', 'valor': 40.0, 'moeda': 'EUR', 'data': '2026-12-05'}),
+    ('adiciona Jantar com a Ana 30 eur dia 05/12', {'descricao': 'Jantar com a Ana', 'valor': 30.0, 'moeda': 'EUR', 'data': '2026-12-05'}),
+    ('gastei 25 euros em Mercado', {'descricao': 'Mercado', 'valor': 25.0, 'moeda': 'EUR', 'categoria': 'Mercado'}),
+    ('recebi 3.000 euros de Consultoria', {'descricao': 'Consultoria', 'valor': 3000.0, 'moeda': 'EUR', 'receita': True}),
+    ('gastei 18 no cinema', {'descricao': 'Cinema', 'valor': 18.0}),
+    ('lança 25 euros de almoço com comentário Reunião ACME',
+     {'descricao': 'Almoço', 'valor': 25.0, 'moeda': 'EUR', 'comentario': 'Reunião ACME'}),
+])
+def test_lancamentos_novos(frase, novo):
+    assert pedido(frase) == {'acao': 'lancar', 'lancamento': {'receita': False, **novo}}
+
+
+@pytest.mark.parametrize('frase,acao', [
+    ('lança tudo em 11/2026', 'alterar'), ('lança Uber acima de 50 em 11/2026', 'alterar'),
+    ('quanto gastei com 25 de abril?', 'consultar'), ('adiciona o comentário Viagem 25 em tudo', 'alterar')])
+def test_nao_confunde_com_lancamento_novo(frase, acao):
+    assert pedido(frase)['acao'] == acao
+
+
+# ── O resto do app ──────────────────────────────────────────────────────────
+
+@pytest.mark.parametrize('frase, area, filtro, extra', [
+    ('Quanto falta para o meu orçamento de Mercado?', 'planejamento', {'texto': 'mercado'}, {}),
+    ('quanto posso gastar ainda em mercado no orçamento deste mês?', 'planejamento',
+     {'texto': 'mercado', 'mes': '2026-12', 'tipo': 'despesa'}, {}),
+    ('estou dentro do orçamento em novembro?', 'planejamento', {'mes': '2026-11'}, {}),
+    ('receitas previstas para 2026', 'planejamento', {'ano': '2026', 'tipo': 'receita'}, {}),
+    ('Quanto tenho investido?', 'investimentos', {}, {}),
+    ('quanto tenho investido em CDB no Itaú?', 'investimentos', {'texto': 'cdb itau'}, {}),
+    ('como anda a minha carteira?', 'investimentos', {}, {}),
+    ('investimentos por banco', 'investimentos', {}, {'por': 'conta'}),
+    ('quanto tenho em reservas?', 'reservas', {}, {}),
+    ('Qual foi o meu resultado este mês?', 'trader', {'mes': '2026-12'}, {}),
+    ('quanto perdi em EURUSD no trader?', 'trader', {'texto': 'eurusd'}, {}),
+    ('Quanto paguei de impostos este ano?', 'impostos', {'ano': '2026'}, {'pagos': True}),
+    ('quais os impostos de 11/2026?', 'impostos', {'mes': '2026-11'}, {}),
+    ('qual a alíquota do IVA?', 'aliquotas', {'texto': 'iva'}, {}),
+    ('quanto o João me deve?', 'emprestimos', {'texto': 'joao'}, {}),
+    ('quais são os meus empréstimos?', 'emprestimos', {}, {}),
+    ('qual é o meu saldo este mês?', 'saldo', {'mes': '2026-12'}, {}),
+    ('saldo de 2026', 'saldo', {'ano': '2026'}, {}),
+    ('saldo em novembro', 'saldo', {'mes': '2026-11'}, {}),
+    ('qual é o meu patrimônio?', 'patrimonio', {}, {}),
+    ('Quais são as minhas contas e categorias?', 'cadastros', {}, {}),
+    ('quais são as minhas contas?', 'contas', {}, {}),
+    ('quais as minhas categorias de receita?', 'categorias', {}, {}),
+])
+def test_perguntas_sobre_o_resto_do_app(frase, area, filtro, extra):
+    assert validar(pedido(frase), CTX) == {
+        'acao': 'consultar', 'area': area, 'filtro': filtro, 'pagos': False, 'por': None, **extra}
+
+
+@pytest.mark.parametrize('frase', [
+    'quanto gastei em impostos este mês?', 'quanto gastei com a reserva do hotel?', 'quais despesas têm investimento?'])
+def test_gastos_continuam_a_ser_despesas(frase):
+    assert 'area' not in pedido(frase)
+
+
+@pytest.mark.parametrize('frase, trecho', [
+    ('qual é a senha do Itaú?', 'Não leio nem mostro senhas'), ('qual o saldo da conta Itaú?', 'não guarda o saldo'),
+    ('emprestei 100 euros ao João', 'só consulto')])
+def test_o_que_nao_faz_no_resto_do_app(frase, trecho):
+    op = pedido(frase)
+    assert op['acao'] == 'conversa' and trecho in op['resposta']
+
+
+def test_area_desconhecida_e_recusada():
+    with pytest.raises(OperacaoInvalida):
+        validar({'acao': 'consultar', 'area': 'senhas'}, CTX)

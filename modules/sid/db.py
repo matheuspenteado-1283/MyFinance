@@ -48,6 +48,27 @@ def contexto(user_email):
     return ctx
 
 
+def moedas_das_contas(user_email):
+    conn = get_connection()
+    try:
+        return {r['descricao']: r['moeda'] for r in conn.execute(
+            'SELECT descricao, moeda FROM cad_contas WHERE user_email=%s', (user_email,)).fetchall()}
+    finally:
+        conn.close()
+
+
+def sem_cotacao(user_email, periodo):
+    """Quantas despesas do mês (AAAA-MM) ou ano (AAAA) não têm valor em EUR."""
+    conn = get_connection()
+    try:
+        return conn.execute(
+            "SELECT COUNT(*) AS n FROM despesas_mensais WHERE user_email=%s AND LEFT(mes_referencia, %s) = %s "
+            "AND COALESCE(receita, 0) = 0 AND (valor_eur IS NULL OR valor_eur::text = 'NaN')",
+            (user_email, len(periodo), periodo)).fetchone()['n']
+    finally:
+        conn.close()
+
+
 def _ler(conn, user_email, ids):
     return [dict(r) for r in conn.execute(
         f'SELECT id, {", ".join(CAMPOS)} FROM despesas_mensais WHERE user_email=%s AND id = ANY(%s) ORDER BY id',

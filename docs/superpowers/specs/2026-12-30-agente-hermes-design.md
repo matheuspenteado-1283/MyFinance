@@ -126,11 +126,25 @@ Pedido do Matheus em 2026-12-30: o agente é um chat, a **SID**, aberto pelo sí
 (`modules/sid`, `static/js/sid.js`). O usuário anexa o extrato, a SID lê, converte e categoriza com o histórico
 dele, e depois faz as correções em massa que ele pedir por escrito.
 
-- O extrato em curso é o mesmo da tela de revisão. As correções aplicam-se logo e nada é gravado sem o usuário mandar.
+- **Só altera com autorização (regra do Matheus):** a SID pergunta, mostra o que vai mudar e só avança depois do sim, no
+  botão ou por escrito. Vale para corrigir, retirar, confirmar sugestões, lançar, gravar e desfazer, também no extrato
+  aberto. Um "sim, mas..." é um pedido novo, não uma autorização. `/api/sid/mensagem` nunca escreve no banco, e as rotas
+  que escrevem recusam pedidos sem `confirmado`. O Hermes não tem acesso a nenhuma delas.
+- O extrato em curso é o mesmo da tela de revisão.
 - Sem extrato em curso, o pedido vale para os lançamentos já gravados: a SID mostra quantos são, pede
   confirmação e permite desfazer. Não apaga lançamentos gravados.
 - Cada pedido vira uma operação (`acao`, `filtro`, `mudar`). Os mais comuns são entendidos no próprio app; os
   outros seguem para o Hermes, se `HERMES_URL` e `HERMES_API_KEY` existirem. O app valida a operação e executa-a.
+- Pedido do Matheus no mesmo dia: a SID é um agente da aplicação, que lê, consulta e lança, na conta de quem está logado.
+  - **Consulta** despesas e receitas: lista, total, quantidade e maiores, por categoria, mês, conta ou moeda. A pergunta
+    vira um filtro e é o app que consulta o banco. O Hermes não vê os lançamentos nem a resposta.
+  - **Lança** despesas e receitas novas ("gastei 25 euros no almoço hoje"), sempre depois de o usuário confirmar.
+  - **Consulta o resto do app** (`modules/sid/areas.py` entende, `areas_dados.py` responde): planejamento, investimentos,
+    reservas, trader, impostos, empréstimos, saldo do mês, patrimônio, contas e categorias. Usa as mesmas funções das
+    telas, para os números serem iguais. As moedas somam-se à parte, e o total em EUR usa a cotação do dia.
+  - Das contas lê só o nome e a moeda. Número, senha, dados de acesso e comentários nunca são lidos.
+  - **Por ligar:** criar e alterar nessas partes, uma de cada vez e sempre com confirmação; médias; repetidos; por pessoa.
+- Se o Hermes responder em texto corrido, o app pede-lhe uma vez o formato certo, dentro dos mesmos 45 segundos.
 - Muda categoria, moeda, conta, período, tipo, divisão e comentário. Descrição, data e valor não se alteram pelo chat.
 - Quando o Hermes falha, a SID diz o motivo: demorou, recusou (com o código), sem ligação ou resposta ilegível.
 - Ao Hermes segue a frase do usuário, sem e-mails, IBAN, números longos e nomes registados, e a lista de
