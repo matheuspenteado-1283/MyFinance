@@ -12,6 +12,7 @@ from .db.despesas import (
 )
 from .db.contas import (
     get_all_contas, add_conta, update_conta, delete_conta, clear_contas, get_senha_conta,
+    set_moeda_conta,
 )
 from .db.receitas import (
     get_all_receitas, add_receita, update_receita, delete_receita, clear_receitas,
@@ -24,6 +25,7 @@ from .db.tipo_imposto import (
     get_all_tipo_imposto, add_tipo_imposto, update_tipo_imposto, delete_tipo_imposto, clear_tipo_imposto,
 )
 from config import allowed_file
+from modules.extratos.moeda import normalizar
 
 
 # ── Despesas ──────────────────────────────────────────────────────────────────
@@ -119,7 +121,7 @@ def api_post_conta():
         return jsonify({'error': 'Não logado'}), 401
     d = request.json
     add_conta(session['user_email'], d.get('descricao'), d.get('agencia'), d.get('conta'),
-              d.get('dados_acesso'), d.get('senha'), d.get('comentarios'))
+              d.get('dados_acesso'), d.get('senha'), d.get('comentarios'), normalizar(d.get('moeda')))
     return jsonify({'status': 'ok'})
 
 
@@ -130,6 +132,20 @@ def api_put_conta(c_id):
     d = request.json
     update_conta(session['user_email'], c_id, d.get('descricao'), d.get('agencia'), d.get('conta'),
                  d.get('dados_acesso'), d.get('senha'), d.get('comentarios'))
+    if 'moeda' in d:
+        set_moeda_conta(session['user_email'], c_id, normalizar(d['moeda']))
+    return jsonify({'status': 'ok'})
+
+
+@bp.route('/api/cad_contas/<int:c_id>/moeda', methods=['POST'])
+def api_set_moeda_conta(c_id):
+    if 'user_email' not in session:
+        return jsonify({'error': 'Não logado'}), 401
+    moeda = normalizar((request.json or {}).get('moeda'))
+    if not moeda:
+        return jsonify({'error': 'Moeda inválida'}), 400
+    if not set_moeda_conta(session['user_email'], c_id, moeda):
+        return jsonify({'error': 'Conta não encontrada'}), 404
     return jsonify({'status': 'ok'})
 
 
@@ -165,6 +181,7 @@ def api_upload_contas():
         filename = file.filename.lower()
         df = pd.read_excel(filepath) if filename.endswith(('.xls', '.xlsx')) else pd.read_csv(filepath)
         count = 0
+        moedas = {c['descricao']: c['moeda'] for c in get_all_contas(session['user_email'])}
         clear_contas(session['user_email'])
         df.columns = df.columns.str.strip().str.lower()
         col_desc = next((c for c in df.columns if 'descri' in c), 'descricao')
@@ -177,7 +194,8 @@ def api_upload_contas():
             def g(c):
                 v = row.get(c)
                 return '' if pd.isna(v) else str(v).strip()
-            add_conta(session['user_email'], g(col_desc), g(col_age), g(col_conta), g(col_acesso), g(col_senha), g(col_obs))
+            add_conta(session['user_email'], g(col_desc), g(col_age), g(col_conta), g(col_acesso), g(col_senha), g(col_obs),
+                      normalizar(g('moeda')) or moedas.get(g(col_desc)))
             count += 1
         os.remove(filepath)
         return jsonify({'status': 'ok', 'count': count})

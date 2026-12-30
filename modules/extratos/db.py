@@ -112,39 +112,6 @@ def save_category_rule(description: str, category: str, user_email: str = None):
     conn.close()
 
 
-def guess_category(description: str, user_email: str = None) -> str:
-    conn = get_connection()
-    c = conn.cursor()
-
-    desc_lower = description.lower().strip()
-
-    if user_email:
-        c.execute('SELECT categoria FROM categorias_aprendidas '
-                  'WHERE user_email = %s AND padrao_descricao = %s',
-                  (user_email, desc_lower))
-    else:
-        c.execute('SELECT categoria FROM categorias_aprendidas '
-                  'WHERE padrao_descricao = %s', (desc_lower,))
-    row = c.fetchone()
-    if row:
-        conn.close()
-        return row['categoria']
-
-    if user_email:
-        c.execute('SELECT padrao_descricao, categoria FROM categorias_aprendidas '
-                  'WHERE user_email = %s', (user_email,))
-    else:
-        c.execute('SELECT padrao_descricao, categoria FROM categorias_aprendidas')
-    all_rules = c.fetchall()
-    conn.close()
-
-    for rule in all_rules:
-        if rule['padrao_descricao'] in desc_lower:
-            return rule['categoria']
-
-    return 'Não Categorizado'
-
-
 # ─────────────────────────────────────────────────────────────────────────────
 # Receitas (biblioteca global — contém apenas estrutura, nunca dado)
 # ─────────────────────────────────────────────────────────────────────────────

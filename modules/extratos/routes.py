@@ -102,7 +102,7 @@ def upload_file():
             filepath = os.path.join(current_app.config['UPLOAD_FOLDER'], filename)
             file.save(filepath)
             try:
-                file_transactions = process_file(filepath, user_email=user_email)
+                file_transactions = process_file(filepath)
                 debug_info.append(_debug_file(filepath))
                 all_transactions.extend(file_transactions)
             except Exception as e:

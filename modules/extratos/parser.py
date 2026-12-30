@@ -6,8 +6,8 @@ import re
 import pdfplumber
 from bs4 import BeautifulSoup
 
-from .db import guess_category
-from exchange_api import get_exchange_rate
+from .categorizer import NAO_CATEGORIZADO
+from .moeda import detectar_em_texto, normalizar
 
 
 def _find_column(df, possible_names):
@@ -92,8 +92,11 @@ def _parse_value(val_str):
         return 0.0
 
 
-def _df_to_transactions(df, filepath='', user_email=None):
+def _df_to_transactions(df, filepath='', moeda_extrato=None):
+    """Lê os lançamentos tal como estão no arquivo. A moeda fica None quando nem a linha nem
+    o extrato a indicam; o câmbio e a categoria são aplicados depois, por quem chama."""
     transactions = []
+    textos_acima = ''
 
     header_idx = -1
     for idx, row in df.head(30).iterrows():
@@ -107,6 +110,8 @@ def _df_to_transactions(df, filepath='', user_email=None):
             break
 
     if header_idx != -1:
+        acima = [*df.columns, *df.iloc[:header_idx].values.ravel()]
+        textos_acima = ' '.join(str(v) for v in acima if not pd.isna(v))
         new_header = df.iloc[header_idx]
         df = df[header_idx + 1:].copy()
         df.columns = new_header
@@ -135,17 +140,28 @@ def _df_to_transactions(df, filepath='', user_email=None):
         else:
             return []
 
+    col_currency = _find_column(df, ['moeda', 'currency'])
+    cols_valor = ' '.join(str(c) for c in (col_val, col_deb, col_cred) if c)
+    moeda_do_extrato = (
+        detectar_em_texto(cols_valor)
+        or detectar_em_texto(' '.join(str(c) for c in df.columns))
+        or detectar_em_texto(textos_acima)
+        or moeda_extrato
+    )
+
     for index, row in df.iterrows():
         raw_desc = row[col_desc]
         if pd.isna(raw_desc):
             continue
 
+        celula_valor = None
         val_float = 0.0
         has_value = False
         is_debit = False
 
         if col_val and not pd.isna(row[col_val]):
-            v = _parse_value(row[col_val])
+            celula_valor = row[col_val]
+            v = _parse_value(celula_valor)
             if v < 0:
                 is_debit = True
             val_float = abs(v)
@@ -154,10 +170,12 @@ def _df_to_transactions(df, filepath='', user_email=None):
             v_deb = _parse_value(row[col_deb]) if col_deb and not pd.isna(row[col_deb]) else 0.0
             v_cred = _parse_value(row[col_cred]) if col_cred and not pd.isna(row[col_cred]) else 0.0
             if v_deb != 0.0:
+                celula_valor = row[col_deb]
                 val_float = abs(v_deb)
                 is_debit = True
                 has_value = True
             elif v_cred != 0.0:
+                celula_valor = row[col_cred]
                 val_float = abs(v_cred)
                 is_debit = False
                 has_value = True
@@ -172,39 +190,10 @@ def _df_to_transactions(df, filepath='', user_email=None):
         if descricao.lower() in ['nan', 'none', '']:
             continue
 
-        moeda = 'BRL'
-
-        # Detectar moeda inspecionando nomes das colunas de valor (mais confiável)
-        col_hint = ' '.join(str(c).lower() for c in [col_val, col_deb, col_cred, *df.columns] if c)
-        if 'r$' in col_hint or 'reais' in col_hint or '(brl)' in col_hint:
-            moeda = 'BRL'
-        elif '€' in col_hint or '(eur)' in col_hint or 'euros' in col_hint:
-            moeda = 'EUR'
-        elif 'us$' in col_hint or '(usd)' in col_hint or 'dólar' in col_hint or 'dolar' in col_hint:
-            moeda = 'USD'
-        elif col_deb or col_cred or _find_column(df, ['data operao', 'data operação', 'saldo controlo']):
-            # Fallback: débito/crédito separados sem indicador de moeda → Novo Banco PT (EUR)
-            moeda = 'EUR'
-
-        col_currency = _find_column(df, ['moeda', 'currency'])
-        if col_currency and not pd.isna(row[col_currency]):
-            moeda = str(row[col_currency]).strip().upper()
-        else:
-            val_str_raw = str(row[col_val]).upper() if col_val else ''
-            if 'USD' in val_str_raw or 'U$' in val_str_raw:
-                moeda = 'USD'
-            elif 'EUR' in val_str_raw or '€' in val_str_raw:
-                moeda = 'EUR'
-            elif 'BRL' in val_str_raw or 'R$' in val_str_raw:
-                moeda = 'BRL'
-
-        fp = str(filepath).lower()
-        if 'br_' in fp or 'santander' in fp or 'itau' in fp or 'bradesco' in fp or 'nubank' in fp or 'brasil' in fp:
-            moeda = 'BRL'
-
-        rate = get_exchange_rate(date_str or 'latest', moeda, 'EUR')
-        valor_eur = round(val_float * rate, 2)
-        categoria = guess_category(descricao, user_email)
+        moeda = detectar_em_texto(celula_valor) if isinstance(celula_valor, str) else None
+        if not moeda and col_currency:
+            moeda = normalizar(row[col_currency])
+        moeda = moeda or moeda_do_extrato
 
         transactions.append({
             'id': str(uuid.uuid4())[:8],
@@ -212,11 +201,11 @@ def _df_to_transactions(df, filepath='', user_email=None):
             'descricao': descricao,
             'valor_original': val_float,
             'moeda': moeda,
-            'cambio': rate,
-            'valor_eur': valor_eur,
+            'cambio': None,
+            'valor_eur': None,
             'pag1': round(val_float / 2, 2),
             'pag2': round(val_float / 2, 2),
-            'categoria': categoria,
+            'categoria': NAO_CATEGORIZADO,
             'is_debit': is_debit,
             'receita': not is_debit,
             'data_fallback': date_fallback,
@@ -302,7 +291,13 @@ def _read_xml_xls(filepath):
     return None
 
 
-def _parse_pdf_text_lines(lines, filepath='', user_email=None):
+def _moeda_do_texto(texto):
+    """Moeda declarada no topo do extrato. Lê primeiro o cabeçalho e só depois as primeiras
+    linhas, onde uma compra no estrangeiro pode citar outra moeda."""
+    return detectar_em_texto(texto[:500]) or detectar_em_texto(' '.join(texto.split('\n')[:30]))
+
+
+def _parse_pdf_text_lines(lines, filepath=''):
     """Tenta extrair transações de linhas de texto de PDF sem tabela estruturada.
     Suporta: dd/mm/yyyy, yyyy-mm-dd, dd-mm-yyyy, dd/mm (sem ano — infere o ano do texto).
     """
@@ -312,15 +307,7 @@ def _parse_pdf_text_lines(lines, filepath='', user_email=None):
 
     # Detectar moeda nas primeiras linhas do PDF (cabeçalho)
     import datetime
-    header_text = ' '.join(lines[:30]).upper()
-    if '€' in header_text or ' EUR' in header_text or 'EUROS' in header_text:
-        detected_currency = 'EUR'
-    elif 'USD' in header_text or 'U$' in header_text or 'DÓLAR' in header_text or 'DOLAR' in header_text:
-        detected_currency = 'USD'
-    elif 'R$' in header_text or ' BRL' in header_text or 'REAIS' in header_text:
-        detected_currency = 'BRL'
-    else:
-        detected_currency = None  # deixa _df_to_transactions decidir pelo filepath
+    detected_currency = _moeda_do_texto('\n'.join(lines))
 
     # Tenta inferir o ano lendo as linhas de cabeçalho
     year = None
@@ -383,18 +370,16 @@ def _parse_pdf_text_lines(lines, filepath='', user_email=None):
         if not description:
             description = line
 
-        rows.append({'data': raw_date, 'descricao': description, 'valor': raw_value})
+        rows.append({'data': raw_date, 'descricao': description, 'valor': raw_value,
+                     'moeda': detectar_em_texto(chosen_value)})
 
     if not rows:
         return []
 
-    df = pd.DataFrame(rows)
-    if detected_currency:
-        df['moeda'] = detected_currency
-    return _df_to_transactions(df, filepath=filepath, user_email=user_email)
+    return _df_to_transactions(pd.DataFrame(rows), filepath=filepath, moeda_extrato=detected_currency)
 
 
-def _parse_pdf_millennium(pdf, filepath='', user_email=None):
+def _parse_pdf_millennium(pdf, filepath=''):
     """Parsing de extratos Millennium BCP (PT): colunas DÉBITO / CRÉDITO / SALDO
     alinhadas à direita, datas no formato M.DD (ex.: 5.04) e milhar separado por espaço.
 
@@ -445,14 +430,7 @@ def _parse_pdf_millennium(pdf, filepath='', user_email=None):
     m_year = re.search(r'\b(20\d{2})\b', header_text)
     year = int(m_year.group(1)) if m_year else datetime.date.today().year
 
-    # --- Moeda (Millennium PT é EUR; confirmar pelo cabeçalho) ---
-    hu = header_text.upper()
-    if 'R$' in hu or ' BRL' in hu or 'REAIS' in hu:
-        moeda = 'BRL'
-    elif 'USD' in hu or 'U$' in hu:
-        moeda = 'USD'
-    else:
-        moeda = 'EUR'
+    moeda = _moeda_do_texto(header_text)
 
     # Limite à esquerda das colunas de montante: exclui as datas M.DD (que também
     # casam decimal_re mas ficam bem à esquerda) usando as âncoras de coluna.
@@ -528,9 +506,6 @@ def _parse_pdf_millennium(pdf, filepath='', user_email=None):
                 continue
 
             date_str, date_fallback = _parse_date(f'{year:04d}-{month:02d}-{day:02d}')
-            rate = get_exchange_rate(date_str, moeda, 'EUR')
-            valor_eur = round(val_float * rate, 2)
-            categoria = guess_category(description, user_email)
 
             rows.append({
                 'id': str(uuid.uuid4())[:8],
@@ -538,11 +513,11 @@ def _parse_pdf_millennium(pdf, filepath='', user_email=None):
                 'descricao': description,
                 'valor_original': val_float,
                 'moeda': moeda,
-                'cambio': rate,
-                'valor_eur': valor_eur,
+                'cambio': None,
+                'valor_eur': None,
                 'pag1': round(val_float / 2, 2),
                 'pag2': round(val_float / 2, 2),
-                'categoria': categoria,
+                'categoria': NAO_CATEGORIZADO,
                 'is_debit': is_debit,
                 'receita': not is_debit,
                 'data_fallback': date_fallback,
@@ -552,7 +527,7 @@ def _parse_pdf_millennium(pdf, filepath='', user_email=None):
     return rows
 
 
-def _parse_pdf_words(pdf, filepath='', user_email=None):
+def _parse_pdf_words(pdf, filepath=''):
     """Parsing de PDFs com colunas de débito/crédito separadas usando posição X das palavras.
     Detecta automaticamente quais colunas são 'retirado' (débito) e 'recebido' (crédito).
     Retorna lista de transações ou [] se não conseguir detectar o formato.
@@ -565,19 +540,7 @@ def _parse_pdf_words(pdf, filepath='', user_email=None):
         # Remove vários tipos de espaço especial
         return s.replace('\xa0', '').replace('\u202f', '').replace('\u00a0', '').replace(' ', '')
 
-    # Detectar moeda no texto do PDF
-    header_text = ''
-    for page in pdf.pages[:1]:
-        t = page.extract_text() or ''
-        header_text = t[:500].upper()
-    if '\u20ac' in header_text or ' EUR' in header_text or 'EXTRATO DE EUR' in header_text:
-        detected_currency = 'EUR'
-    elif 'USD' in header_text or 'U$' in header_text:
-        detected_currency = 'USD'
-    elif 'R$' in header_text or ' BRL' in header_text:
-        detected_currency = 'BRL'
-    else:
-        detected_currency = None
+    detected_currency = _moeda_do_texto((pdf.pages[0].extract_text() or '') if pdf.pages else '')
 
     # Detectar colunas de débito/crédito a partir da linha de cabeçalho.
     # Exige que os dois rótulos apareçam juntos na mesma linha, para não confundir
@@ -702,10 +665,7 @@ def _parse_pdf_words(pdf, filepath='', user_email=None):
             raw_date = dates[0]['text']
             date_str, date_fallback = _parse_date(raw_date)
 
-            moeda = detected_currency or 'EUR'
-            rate = get_exchange_rate(date_str or 'latest', moeda, 'EUR')
-            valor_eur = round(val_float * rate, 2)
-            categoria = guess_category(description, user_email)
+            moeda = detectar_em_texto(val_raw) or detected_currency
 
             rows.append({
                 'id': str(uuid.uuid4())[:8],
@@ -713,11 +673,11 @@ def _parse_pdf_words(pdf, filepath='', user_email=None):
                 'descricao': description,
                 'valor_original': val_float,
                 'moeda': moeda,
-                'cambio': rate,
-                'valor_eur': valor_eur,
+                'cambio': None,
+                'valor_eur': None,
                 'pag1': round(val_float / 2, 2),
                 'pag2': round(val_float / 2, 2),
-                'categoria': categoria,
+                'categoria': NAO_CATEGORIZADO,
                 'is_debit': is_debit,
                 'data_fallback': date_fallback,
                 'linha_idx': len(rows),
@@ -727,39 +687,38 @@ def _parse_pdf_words(pdf, filepath='', user_email=None):
 
 
 def _read_ofx_xml(filepath):
-    """Lê arquivos XML no formato OFX/SGML bancário e retorna DataFrame."""
+    """Lê extratos OFX em XML (com ou sem namespace) e devolve um DataFrame, ou None."""
+    import xml.etree.ElementTree as ET
     try:
-        import lxml.etree as ET
-        with open(filepath, 'rb') as f:
-            content = f.read()
-        # OFX moderno é XML válido
-        try:
-            root = ET.fromstring(content)
-        except ET.XMLSyntaxError:
-            return None
-        ns = {'': ''}
-        rows = []
-        for stmttrn in root.xpath('//*[local-name()="STMTTRN"]'):
-            def txt(tag):
-                el = stmttrn.find('.//*[local-name()='+"'"+tag+"'"+']')
-                return el.text.strip() if el is not None and el.text else ''
+        raiz = ET.parse(filepath).getroot()
+    except (ET.ParseError, OSError):
+        return None
+
+    def nome(el):
+        return str(el.tag).rsplit('}', 1)[-1].upper()
+
+    rows = []
+    moeda = None
+    # CURDEF vem antes dos lançamentos de cada conta do arquivo.
+    for el in raiz.iter():
+        if nome(el) == 'CURDEF':
+            moeda = (el.text or '').strip()
+        elif nome(el) == 'STMTTRN':
+            campos = {nome(f): (f.text or '').strip() for f in el.iter()}
             rows.append({
-                'data': txt('DTPOSTED') or txt('DTUSER'),
-                'descricao': txt('MEMO') or txt('NAME'),
-                'valor': txt('TRNAMT'),
+                'data': (campos.get('DTPOSTED') or campos.get('DTUSER') or '')[:8],
+                'descricao': campos.get('MEMO') or campos.get('NAME') or '',
+                'valor': campos.get('TRNAMT', ''),
+                'moeda': moeda,
             })
-        if rows:
-            return pd.DataFrame(rows)
-    except Exception:
-        pass
-    return None
+    return pd.DataFrame(rows) if rows else None
 
 
-def process_file(filepath, user_email=None):
+def process_file(filepath):
     if filepath.lower().endswith('.csv'):
         try:
             df = pd.read_csv(filepath, sep=None, engine='python')
-            return _df_to_transactions(df, filepath=filepath, user_email=user_email)
+            return _df_to_transactions(df, filepath=filepath)
         except Exception:
             return []
 
@@ -767,26 +726,26 @@ def process_file(filepath, user_email=None):
         # Tenta SpreadsheetML (Excel XML)
         df = _read_xml_xls(filepath)
         if df is not None:
-            txns = _df_to_transactions(df, filepath=filepath, user_email=user_email)
+            txns = _df_to_transactions(df, filepath=filepath)
             if txns:
                 return txns
         # Tenta OFX/XML bancário
         if filepath.lower().endswith('.xml'):
             df = _read_ofx_xml(filepath)
             if df is not None:
-                txns = _df_to_transactions(df, filepath=filepath, user_email=user_email)
+                txns = _df_to_transactions(df, filepath=filepath)
                 if txns:
                     return txns
         try:
             df = pd.read_excel(filepath)
-            txns = _df_to_transactions(df, filepath=filepath, user_email=user_email)
+            txns = _df_to_transactions(df, filepath=filepath)
             if txns:
                 return txns
         except Exception:
             pass
         try:
             df = pd.read_excel(filepath, engine='xlrd')
-            return _df_to_transactions(df, filepath=filepath, user_email=user_email)
+            return _df_to_transactions(df, filepath=filepath)
         except Exception:
             return []
 
@@ -794,6 +753,7 @@ def process_file(filepath, user_email=None):
         transactions = []
         try:
             with pdfplumber.open(filepath) as pdf:
+                moeda_extrato = _moeda_do_texto((pdf.pages[0].extract_text() or '') if pdf.pages else '')
                 for page in pdf.pages:
                     for table in page.extract_tables():
                         # Tabelas de 1-2 colunas são degeneradas (o pdfplumber às vezes
@@ -816,15 +776,16 @@ def process_file(filepath, user_email=None):
 
                             if reconstructed_rows:
                                 df = pd.DataFrame(reconstructed_rows, columns=header)
-                                transactions.extend(_df_to_transactions(df, filepath=filepath, user_email=user_email))
+                                transactions.extend(_df_to_transactions(
+                                    df, filepath=filepath, moeda_extrato=moeda_extrato))
 
                 # Fallback 0: formato Millennium BCP (colunas DÉBITO/CRÉDITO/SALDO, data M.DD)
                 if not transactions:
-                    transactions = _parse_pdf_millennium(pdf, filepath, user_email)
+                    transactions = _parse_pdf_millennium(pdf, filepath)
 
                 # Fallback 1: parsing por posição X das palavras (detecta débito/crédito por coluna)
                 if not transactions:
-                    transactions = _parse_pdf_words(pdf, filepath, user_email)
+                    transactions = _parse_pdf_words(pdf, filepath)
 
                 # Fallback 2: extração de texto linha a linha quando não há tabelas detectáveis
                 if not transactions:
@@ -833,7 +794,7 @@ def process_file(filepath, user_email=None):
                         text = page.extract_text()
                         if text:
                             all_lines.extend(text.split('\n'))
-                    transactions = _parse_pdf_text_lines(all_lines, filepath, user_email)
+                    transactions = _parse_pdf_text_lines(all_lines, filepath)
         except Exception:
             pass
         return transactions

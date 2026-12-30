@@ -1,5 +1,6 @@
 import os
 import io
+import math
 import traceback
 import datetime
 import pandas as pd
@@ -14,6 +15,31 @@ from .db import (
     get_meses_disponiveis, check_duplicates_with_data, get_relatorio_mensal_v2,
 )
 from modules.cadastros.db.usuarios import get_pagador_labels
+from modules.extratos.moeda import normalizar
+from exchange_api import cotacao_ou_none
+
+
+def _numero(v):
+    """Número de uma célula de planilha, ou None se estiver vazia ou não for um número."""
+    try:
+        n = float(v)
+    except (TypeError, ValueError):
+        return None
+    return None if math.isnan(n) or math.isinf(n) else n
+
+
+def _cambio_e_eur(data, valor, moeda, cambio=None, valor_eur=None):
+    """Usa o câmbio da planilha ou, sem ele, a cotação do dia. Sem nenhum, fica (None, None).
+
+    Câmbio 1 numa moeda que não é o EUR é o valor que versões antigas gravavam quando a
+    cotação falhava: não é aproveitado.
+    """
+    if moeda == 'EUR':
+        return 1.0, valor
+    if cambio and cambio > 0 and cambio != 1:
+        return cambio, valor_eur if valor_eur else round(valor * cambio, 2)
+    cambio = cotacao_ou_none(str(data)[:10], moeda)
+    return cambio, None if cambio is None else round(valor * cambio, 2)
 
 
 @bp.route('/api/despesas_mensais/check_duplicates', methods=['POST'])
@@ -119,17 +145,12 @@ def api_upload_despesas_mensais():
         if not mes_ref:
             return jsonify({'error': 'Mês de referência não informado'}), 400
 
-        force_moeda = request.form.get('moeda') or _json.get('moeda')
+        moeda_escolhida = normalizar(request.form.get('moeda') or _json.get('moeda'))
 
         # Revolut exports have 'montante'/'amount' or 'started date' columns
         is_revolut = any(c in df.columns for c in ['montante', 'amount', 'data de início', 'started date', 'completed date'])
-        has_moeda_col = any(c in df.columns for c in ['moeda', 'moeda original'])
-
-        if not has_moeda_col and not force_moeda:
-            if is_revolut:
-                force_moeda = 'EUR'
-            else:
-                return jsonify({'needs_moeda': True, 'message': 'Moeda não identificada no arquivo. Selecione a moeda manualmente.', 'filename': file.filename}), 200
+        col_moeda = next((c for c in ('moeda original', 'moeda', 'currency') if c in df.columns), None)
+        falta_moeda = False
 
         idx = 0
         for _, row in df.iterrows():
@@ -139,22 +160,16 @@ def api_upload_despesas_mensais():
                     data = data_raw[:10] if data_raw and data_raw.lower() not in ['nan', 'none', 'nat'] else ''
                     desc = str(row.get('descrição') or row.get('descricao') or row.get('description') or row.get('tipo') or row.get('type') or '').strip()
                     val_orig = abs(float(row.get('montante') or row.get('amount') or 0))
-                    moeda = 'EUR'
-                    cambio = 1
-                    val_eur = val_orig
+                    cambio_lido = eur_lido = None
                 else:
                     data = row.get('data') or row.get('Data') or ''
                     desc = str(row.get('descrição') or row.get('descricao') or row.get('description') or '').strip()
                     val_orig = float(row.get('valor_original') or row.get('valor original') or row.get('valor') or 0) or 0
 
-                    if force_moeda:
-                        moeda = force_moeda.upper()
-                    else:
-                        moeda_raw = row.get('moeda original') or row.get('moeda') or row.get('Moeda')
-                        if moeda_raw and str(moeda_raw).strip():
-                            moeda = 'EUR' if str(moeda_raw).upper().strip() == 'EUR' else 'BRL'
-                    cambio = float(row.get('câmbio eur') or row.get('cambio_eur') or row.get('cambio eur') or row.get('câmbio') or 1) or 1
-                    val_eur = float(row.get('valor final (eur)') or row.get('valor_eur') or row.get('valor eur') or val_orig * cambio) or (val_orig * cambio)
+                    cambio_lido = next((n for n in (_numero(row.get(c)) for c in (
+                        'câmbio eur', 'cambio_eur', 'cambio eur', 'câmbio')) if n), None)
+                    eur_lido = next((n for n in (_numero(row.get(c)) for c in (
+                        'valor final (eur)', 'valor_eur', 'valor eur')) if n), None)
 
                 if desc.lower() in ['nan', 'none', ''] or not desc:
                     continue
@@ -164,6 +179,13 @@ def api_upload_despesas_mensais():
                 if is_revolut:
                     if val_orig > 0 and ('carregamento' in desc.lower() or 'top-up' in desc.lower() or 'top up' in desc.lower()):
                         continue
+
+                # A moeda da linha vence; a que o usuário escolheu só completa o que falta.
+                moeda = (normalizar(row.get(col_moeda)) if col_moeda else None) or moeda_escolhida
+                if not moeda:
+                    falta_moeda = True
+                    break
+                cambio, val_eur = _cambio_e_eur(data, val_orig, moeda, cambio_lido, eur_lido)
 
                 desc = desc[:200]
                 def _safe_usr(v):
@@ -205,6 +227,8 @@ def api_upload_despesas_mensais():
             except Exception:
                 continue
         os.remove(filepath)
+        if falta_moeda:
+            return jsonify({'needs_moeda': True, 'message': 'Moeda não identificada no arquivo. Selecione a moeda manualmente.', 'filename': file.filename}), 200
         return jsonify({'preview': True, 'data': preview_data, 'mes': mes_ref})
     except Exception as e:
         if os.path.exists(filepath):
@@ -220,6 +244,9 @@ def api_upload_despesas_mensais_confirm():
     if not rows:
         return jsonify({'error': 'Nenhuma linha selecionada'}), 400
 
+    if any(r.get('selected', True) and not normalizar(r.get('moeda')) for r in rows):
+        return jsonify({'error': 'Indique a moeda de todos os lançamentos antes de gravar.'}), 400
+
     count = 0
     for row in rows:
         if row.get('selected', True):
@@ -228,9 +255,9 @@ def api_upload_despesas_mensais_confirm():
                     'data': row.get('data', ''),
                     'descricao': row.get('descricao', ''),
                     'valor_original': row.get('valor_original', 0),
-                    'moeda': row.get('moeda', 'BRL'),
-                    'cambio_eur': row.get('cambio_eur', 1),
-                    'valor_eur': row.get('valor_eur', 0),
+                    'moeda': normalizar(row['moeda']),
+                    'cambio_eur': row.get('cambio_eur'),
+                    'valor_eur': row.get('valor_eur'),
                     'usr1': row.get('usr1', ''),
                     'usr2': row.get('usr2', ''),
                     'diferenca_original': abs(row.get('valor_original', 0) - (float(row.get('usr1') or 0) + float(row.get('usr2') or 0))),
