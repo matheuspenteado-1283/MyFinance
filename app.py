@@ -6,6 +6,7 @@ from flask import Flask
 
 from config import configure_app
 from db import init_all
+from exchange_api import CotacaoIndisponivel
 
 from modules.auth import bp as auth_bp
 from modules.extratos import bp as extratos_bp
@@ -73,6 +74,11 @@ def create_app():
             })
         except Exception as e:
             return jsonify({"error": str(e), "trace": traceback.format_exc()}), 500
+
+    @app.errorhandler(CotacaoIndisponivel)
+    def sem_cotacao(_erro):
+        return jsonify({'error': 'Não foi possível obter a cotação agora. Nada foi gravado. '
+                                 'Tente de novo dentro de alguns minutos.'}), 503
 
     app.register_blueprint(auth_bp)
     app.register_blueprint(extratos_bp)

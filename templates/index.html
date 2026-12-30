@@ -6517,7 +6517,7 @@
                 const res = await fetch(`/api/cotacao?from=${moeda}&to=EUR`);
                 if(res.ok) {
                     const data = await res.json();
-                    document.getElementById('dm_cambio').value = (data.cotacao || 1).toFixed(4);
+                    document.getElementById('dm_cambio').value = data.cotacao.toFixed(4);
                     calcDmEur();
                 }
             } catch(e) {
@@ -9829,7 +9829,8 @@
         function renderReservasTotalConsolidado(total) {
             if (!total) return;
             const cls = v => (v || 0) >= 0 ? 'val-badge' : 'val-badge debit';
-            document.getElementById('rvTotalConsolidado').innerText = formatCurrency(total.valor_atual, total.moeda);
+            document.getElementById('rvTotalConsolidado').innerText = formatCurrency(total.valor_atual, total.moeda)
+                + (total.incompleto ? ' (incompleto: falta cotação)' : '');
             document.getElementById('rvTotalPnl').innerHTML =
                 `P&amp;L: <span class="${cls(total.pnl_total)}">${formatCurrency(total.pnl_total, total.moeda)}</span>
                  (<span class="${cls(total.pct_rentabilidade)}">${(total.pct_rentabilidade || 0).toFixed(2)}%</span>)`;
