@@ -1,0 +1,389 @@
+// SID: chat do agente. Lê extratos anexados e faz correções em massa.
+// O extrato em curso é o mesmo da tela de revisão (parsedTransactions): o que muda num lado aparece no outro.
+(() => {
+    const $ = id => document.getElementById(id);
+    const botao = $('sidAbrir'), painel = $('sidPainel'), conversa = $('sidConversa');
+    const campo = $('sidTexto'), ficheiro = $('sidArquivo'), enviar = $('sidEnviar'), anexar = $('sidAnexar');
+    let ocupada = false;
+    let arquivos = [];          // à espera de saber a conta
+    let pedidoPendente = '';    // texto enviado junto com o anexo
+    let desfazer = null;        // () => Promise: repõe a última correção
+    let conta = '';
+
+    const plural = (n, um, varios) => `${n} ${n === 1 ? um : varios}`;
+    const lancamentos = n => plural(n, 'lançamento', 'lançamentos');
+    const porGravar = () => parsedTransactions.filter(t => !t.alreadySaved);
+    const semCategoria = t => !t.categoria || t.categoria === NAO_CAT;
+
+    // ── Conversa ─────────────────────────────────────────────────────────────
+    function escrever(quem, html, acoes = [], classe = '') {
+        // Botões de mensagens antigas já não correspondem ao estado atual.
+        conversa.querySelectorAll('.sid-acoes').forEach(a => a.remove());
+        const msg = document.createElement('div');
+        msg.className = `sid-msg ${quem} ${classe}`;
+        msg.innerHTML = html;
+        conversa.append(msg);
+        const visiveis = acoes.filter(Boolean);
+        if (visiveis.length) {
+            const barra = document.createElement('div');
+            barra.className = 'sid-acoes';
+            visiveis.forEach(([texto, fazer, principal]) => {
+                const b = document.createElement('button');
+                b.type = 'button';
+                b.textContent = texto;
+                if (principal) b.className = 'principal';
+                b.onclick = () => { if (!ocupada) fazer(); };
+                barra.append(b);
+            });
+            conversa.append(barra);
+        }
+        conversa.scrollTop = conversa.scrollHeight;
+        return msg;
+    }
+    const dizer = (texto, acoes, classe) => escrever('sid', `<p>${escHtml(texto)}</p>`, acoes, classe);
+    const falha = (texto, acoes) => dizer(texto, acoes, 'erro');
+
+    async function trabalhar(texto, tarefa) {
+        if (ocupada) return;
+        ocupada = enviar.disabled = anexar.disabled = true;
+        const espera = escrever('sid', `<span class="sid-pensando">${escHtml(texto)}</span>`);
+        try {
+            await tarefa(() => espera.remove());
+        } catch (e) {
+            console.error('[SID]', e);
+            espera.remove();
+            falha('Não consegui falar com o servidor. Nada foi alterado. Tente de novo.');
+        } finally {
+            espera.remove();
+            ocupada = enviar.disabled = anexar.disabled = false;
+        }
+    }
+
+    async function pedir(url, corpo) {
+        const r = await fetch(url, {
+            method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(corpo || {}),
+        });
+        const dados = await r.json().catch(() => ({}));
+        if (r.status === 401) return { error: 'A sua sessão terminou. Entre de novo no MyFinance.' };
+        if (!r.ok && !dados.error) throw new Error(`${url}: ${r.status}`);
+        return dados;
+    }
+
+    function tabela(linhas, comSugestao) {
+        return `<table class="sid-lista">${linhas.map(t => `<tr>
+            <td>${escHtml(t.descricao)}<small>${escHtml(formatDateBR(t.data) || 'sem data')} · ${
+                comSugestao && t.sugestao && semCategoria(t) ? `Sugestão: <b>${escHtml(t.sugestao)}</b>` : escHtml(t.categoria || NAO_CAT)}</small></td>
+            <td>${escHtml(t.moeda || '')} ${formatCurrency(t.valor_original)}</td></tr>`).join('')}</table>`;
+    }
+
+    // ── Extrato em curso ─────────────────────────────────────────────────────
+    function acoesDoExtrato() {
+        const linhas = porGravar();
+        const sugestoes = linhas.filter(t => semCategoria(t) && t.sugestao).length;
+        const semMoeda = linhas.some(t => !t.moeda);
+        return [
+            ...(semMoeda ? ['EUR', 'BRL', 'USD', 'GBP'].map(m => [m, () => definirMoedaNoChat(m), true]) : []),
+            sugestoes && [`Confirmar ${plural(sugestoes, 'sugestão', 'sugestões')}`,
+                () => operar({ acao: 'confirmar_sugestoes' }, 'Confirmar sugestões'), !semMoeda],
+            linhas.length && !semMoeda && [`Gravar ${lancamentos(linhas.length)}`, gravar, !sugestoes],
+            linhas.length && ['Ver tabela', abrirTabela],
+            desfazer && ['Desfazer', () => desfazer()],
+        ];
+    }
+
+    function faltaFazer() {
+        const linhas = porGravar();
+        const semMoeda = linhas.filter(t => !t.moeda).length;
+        const semCat = linhas.filter(semCategoria).length;
+        if (semMoeda) return `Não encontrei a moeda de ${lancamentos(semMoeda)}. Qual é?`;
+        if (semCat) return `${semCat === 1 ? 'Falta 1' : `Faltam ${semCat}`} por categorizar.`;
+        return linhas.length ? 'Está tudo categorizado. Posso gravar?' : '';
+    }
+
+    function atualizarTabela() {
+        if (tableBody.children.length) renderReviewRows();
+    }
+
+    function receber(antigas, novas) {
+        const porId = new Map(novas.map(t => [t.id, t]));
+        const enviadas = new Set(antigas.map(t => t.id));
+        parsedTransactions = parsedTransactions
+            .filter(t => !enviadas.has(t.id) || porId.has(t.id))
+            .map(t => porId.get(t.id) || t);
+        atualizarTabela();
+    }
+
+    async function anexarArquivos(lista) {
+        const aceites = [...lista].filter(f => /\.(pdf|csv|xlsx?|xml)$/i.test(f.name));
+        if (!aceites.length) return falha('Só consigo ler PDF, CSV, Excel ou XML.');
+        arquivos = aceites;
+        escrever('eu', escHtml(aceites.map(f => f.name).join('\n')));
+        let contas = [];
+        try {
+            const r = await fetch('/api/cad_contas');
+            if (r.ok) window.CONTAS_CACHE = contas = await r.json();
+        } catch (e) { /* sem contas: segue sem perguntar */ }
+        const nomes = [...new Set(contas.map(c => c.descricao).filter(Boolean))];
+        if (!nomes.length) return importar('');
+        dizer('De que conta é este extrato?', opcoesDeConta(nomes));
+    }
+
+    function opcoesDeConta(nomes) {
+        const escolher = (nome, texto) => () => { escrever('eu', escHtml(texto)); importar(nome); };
+        return [...nomes.map(n => [n, escolher(n, n)]), ['Outra ou não sei', escolher('', 'Outra ou não sei')]];
+    }
+
+    function importar(nome) {
+        conta = nome;
+        const envio = new FormData();
+        arquivos.forEach(f => envio.append('files[]', f));
+        envio.append('conta_bancaria', nome);
+        return trabalhar('A ler, converter e categorizar...', async pronto => {
+            const r = await fetch('/upload', { method: 'POST', body: envio });
+            const dados = await r.json().catch(() => ({}));
+            arquivos = [];
+            if (!r.ok || !(dados.transactions || []).length) {
+                pronto();
+                return falha(r.status === 401 ? 'A sua sessão terminou. Entre de novo no MyFinance.'
+                    : 'Não consegui ler lançamentos neste arquivo. Se for um PDF digitalizado, tente o CSV ou Excel do banco.');
+            }
+            const novas = dados.transactions;
+            novas.forEach(t => {
+                t.inicial = { categoria: t.categoria, origem: t.origem, sugestao: t.sugestao };
+                t.conta_bancaria = nome;
+                // O período é o mês da compra; sem data, o mês atual.
+                t.periodo = /^\d{4}-\d{2}/.test(t.data || '') ? t.data.slice(0, 7) : new Date().toISOString().slice(0, 7);
+            });
+            guardarEdicoesDaRevisao();
+            const juntou = porGravar().length;
+            // Vários extratos na mesma conversa juntam-se até gravar.
+            parsedTransactions = [...porGravar(), ...novas];
+            reviewMedicaoId = juntou ? null : dados.medicao_id;
+            desfazer = null;
+            await marcarJaGravados(novas);
+            atualizarTabela();
+            pronto();
+            resumir(novas, juntou);
+            if (pedidoPendente) {
+                const texto = pedidoPendente;
+                pedidoPendente = '';
+                ocupada = false;
+                await mandar(texto);
+            }
+        });
+    }
+
+    function resumir(novas, juntou) {
+        const vivas = novas.filter(t => !t.alreadySaved);
+        const moedas = {};
+        vivas.forEach(t => { const m = t.moeda || '?'; moedas[m] = (moedas[m] || 0) + 1; });
+        const periodos = [...new Set(vivas.map(t => periodoToBR(t.periodo)))];
+        const conhecidas = vivas.filter(t => !semCategoria(t)).length;
+        const sugestoes = vivas.filter(t => semCategoria(t) && t.sugestao);
+        const nenhuma = vivas.filter(t => semCategoria(t) && !t.sugestao);
+        const repetidas = novas.length - vivas.length;
+        const semCotacao = vivas.filter(t => t.moeda && t.valor_eur === null).length;
+        const itens = [
+            conhecidas && `${conhecidas} com a categoria do seu histórico`,
+            sugestoes.length && `${sugestoes.length} com sugestão por confirmar`,
+            nenhuma.length && `${nenhuma.length} sem categoria`,
+            repetidas && `${repetidas} já gravados antes, que ficam de fora`,
+            semCotacao && `${semCotacao} sem cotação agora: gravo na moeda original e o valor em EUR recalcula-se depois`,
+        ].filter(Boolean);
+        const atencao = [...sugestoes, ...nenhuma];
+        const detalhe = Object.keys(moedas).filter(m => m !== '?').map(m => Object.keys(moedas).length > 1 ? `${moedas[m]} em ${m}` : `em ${m}`).join(', ');
+        escrever('sid', `<p>Li ${lancamentos(novas.length)}${detalhe ? `, ${detalhe}` : ''}.${periodos.length ? ` Período: ${periodos.slice(0, 4).join(', ')}${periodos.length > 4 ? '...' : ''}.` : ''}</p>
+            <ul>${itens.map(i => `<li>${escHtml(i)}</li>`).join('')}</ul>
+            ${atencao.length ? tabela(atencao.slice(0, 5), true) : ''}
+            ${atencao.length > 5 ? `<p>E mais ${atencao.length - 5} na tabela.</p>` : ''}
+            ${juntou ? `<p>Juntei-os aos ${juntou} que ainda não gravou.</p>` : ''}
+            <p>${escHtml(faltaFazer())}${atencao.length && vivas.every(t => t.moeda) ? ' Pode dizer-me, por exemplo: “Uber é Transporte”.' : ''}</p>`, acoesDoExtrato());
+    }
+
+    async function definirMoedaNoChat(moeda) {
+        await operar({ acao: 'alterar', filtro: { sem_moeda: true }, mudar: { moeda } }, moeda);
+        const c = (window.CONTAS_CACHE || []).filter(x => x.descricao === conta);
+        if (porGravar().some(t => !t.moeda) || c.length !== 1 || c[0].moeda) return;
+        dizer(`Quer que eu use sempre ${moeda} quando o extrato da conta ${conta} não disser a moeda?`, [
+            ['Sim, lembrar', () => trabalhar('A guardar...', async pronto => {
+                const r = await pedir(`/api/cad_contas/${c[0].id}/moeda`, { moeda });
+                pronto();
+                if (r.error) return falha(r.error, acoesDoExtrato());
+                c[0].moeda = moeda;
+                dizer(`Combinado. ${faltaFazer()}`, acoesDoExtrato());
+            }), true],
+            ['Não', () => dizer(faltaFazer(), acoesDoExtrato())],
+        ]);
+    }
+
+    // ── Pedidos ──────────────────────────────────────────────────────────────
+    function operar(operacao, rotulo) {
+        escrever('eu', escHtml(rotulo));
+        return executar({ operacao });
+    }
+
+    function mandar(texto) {
+        escrever('eu', escHtml(texto));
+        return executar({ mensagem: texto });
+    }
+
+    async function executar(corpo) {
+        let seguinte = null;
+        await trabalhar('A tratar do pedido...', async pronto => {
+            guardarEdicoesDaRevisao();
+            const antes = porGravar();
+            const copia = structuredClone(parsedTransactions);
+            const r = await pedir('/api/sid/mensagem', { ...corpo, lancamentos: antes });
+            pronto();
+            if (r.error) return falha(r.error, acoesDoExtrato());
+            if (r.acao === 'gravar') { seguinte = gravar; return; }
+            if (r.acao === 'desfazer') {
+                if (desfazer) seguinte = desfazer;
+                else dizer('Não há nenhuma correção para desfazer.', acoesDoExtrato());
+                return;
+            }
+            if (r.confirmar) return propor(r);
+            if (r.lancamentos) {
+                receber(antes, r.lancamentos);
+                desfazer = async () => {
+                    parsedTransactions = copia;
+                    desfazer = null;
+                    atualizarTabela();
+                    dizer(`Desfeito. ${faltaFazer()}`, acoesDoExtrato());
+                };
+                return dizer(`${r.resposta} ${faltaFazer()}`, acoesDoExtrato());
+            }
+            dizer(r.resposta, acoesDoExtrato());
+        });
+        if (seguinte) await seguinte();
+    }
+
+    function propor(r) {
+        const total = r.confirmar.ids.length;
+        escrever('sid', `<p>${escHtml(r.resposta)}</p>${tabela(r.exemplos)}
+            ${total > r.exemplos.length ? `<p>E mais ${total - r.exemplos.length}.</p>` : ''}`, [
+            [`Alterar ${lancamentos(total)}`, () => trabalhar('A alterar...', async pronto => {
+                const f = await pedir('/api/sid/aplicar', r.confirmar);
+                pronto();
+                if (f.error) return falha(f.error);
+                if (f.alteracao_id) desfazer = () => desfazerGravados(f.alteracao_id);
+                dizer(f.resposta, [desfazer && ['Desfazer', () => desfazer()]]);
+                atualizarDespesas();
+            }), true],
+            ['Cancelar', () => dizer('Ficou tudo como estava.')],
+        ]);
+    }
+
+    function desfazerGravados(id) {
+        return trabalhar('A desfazer...', async pronto => {
+            const r = await pedir(`/api/sid/desfazer/${id}`);
+            desfazer = null;
+            pronto();
+            if (r.error) return falha(r.error);
+            dizer(r.resposta);
+            atualizarDespesas();
+        });
+    }
+
+    function gravar() {
+        guardarEdicoesDaRevisao();
+        const linhas = porGravar();
+        if (!linhas.length) return dizer('Não há nenhum extrato por gravar. Anexe um para começar.');
+        return trabalhar('A gravar...', async pronto => {
+            const r = await pedir('/api/sid/gravar', { lancamentos: linhas });
+            pronto();
+            if (r.error) return falha(r.error, acoesDoExtrato());
+            if (r.gravados === undefined) return dizer(r.resposta, acoesDoExtrato());
+            registrarMedicao();
+            desfazer = null;
+            if (tableBody.children.length) resetToUpload(); else parsedTransactions = [];
+            const mes = linhas[0].periodo;
+            dizer(r.resposta, [['Ver Despesas Mensais', () => verDespesas(mes)], ['Anexar outro extrato', () => ficheiro.click()]]);
+            atualizarDespesas();
+        });
+    }
+
+    // ── Outras telas ─────────────────────────────────────────────────────────
+    const visivel = id => $(id).style.display !== 'none' && $(id).offsetParent !== null;
+
+    function atualizarDespesas() {
+        if (visivel('despesasMensaisModule')) loadDespesasMensais();
+    }
+
+    async function verDespesas(mes) {
+        openModule('despesas_mensais');
+        $('dmMesRef').value = mes;
+        await loadDespesasMensais();
+        if (innerWidth <= 600) fechar();
+    }
+
+    async function abrirTabela() {
+        openModule('extratos');
+        if ([...$('uploadContaBancaria').options].some(o => o.value === conta)) $('uploadContaBancaria').value = conta;
+        uploadSection.style.display = 'none';
+        await showReviewScreen();
+        if (innerWidth <= 600) fechar();
+    }
+
+    // ── Abrir, fechar e escrever ─────────────────────────────────────────────
+    function abrir() {
+        painel.classList.add('aberto');
+        botao.setAttribute('aria-expanded', 'true');
+        if (!conversa.children.length) {
+            const linhas = porGravar().length;
+            escrever('sid', `<p>Olá, sou a SID.</p><p>Anexe um extrato: eu leio, converto para o formato do MyFinance e categorizo com base no seu histórico.</p>
+                <p>Também corrijo lançamentos em massa. Peça, por exemplo, “tudo que for Uber é Transporte”.</p>
+                ${linhas ? `<p>Tem ${lancamentos(linhas)} em revisão por gravar.</p>` : ''}`,
+                [['Anexar extrato', () => ficheiro.click(), true], ...acoesDoExtrato()]);
+        }
+        campo.focus();
+    }
+
+    function fechar() {
+        painel.classList.remove('aberto');
+        botao.setAttribute('aria-expanded', 'false');
+        botao.focus();
+    }
+
+    function submeter() {
+        const texto = campo.value.trim();
+        if (!texto || ocupada) return;
+        campo.value = '';
+        campo.style.height = '';
+        if (arquivos.length) {
+            // A resposta à pergunta da conta também pode ser escrita.
+            const c = (window.CONTAS_CACHE || []).find(x => (x.descricao || '').toLowerCase() === texto.toLowerCase());
+            if (c) { escrever('eu', escHtml(texto)); return importar(c.descricao); }
+            pedidoPendente = texto;
+            escrever('eu', escHtml(texto));
+            const nomes = [...new Set((window.CONTAS_CACHE || []).map(x => x.descricao).filter(Boolean))];
+            return dizer('Faço isso assim que ler o extrato. De que conta é?', opcoesDeConta(nomes));
+        }
+        mandar(texto);
+    }
+
+    botao.onclick = abrir;
+    $('sidFechar').onclick = fechar;
+    anexar.onclick = () => ficheiro.click();
+    enviar.onclick = submeter;
+    ficheiro.onchange = () => {
+        const lista = [...ficheiro.files];
+        ficheiro.value = '';
+        if (lista.length && !ocupada) anexarArquivos(lista);
+    };
+    campo.addEventListener('keydown', e => {
+        if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); submeter(); }
+    });
+    campo.addEventListener('input', () => {
+        campo.style.height = '';
+        campo.style.height = `${campo.scrollHeight + 2}px`;
+    });
+    painel.addEventListener('keydown', e => { if (e.key === 'Escape') fechar(); });
+    painel.addEventListener('dragover', e => { e.preventDefault(); painel.classList.add('soltar'); });
+    painel.addEventListener('dragleave', e => { if (!painel.contains(e.relatedTarget)) painel.classList.remove('soltar'); });
+    painel.addEventListener('drop', e => {
+        e.preventDefault();
+        painel.classList.remove('soltar');
+        if (!ocupada && e.dataTransfer.files.length) anexarArquivos(e.dataTransfer.files);
+    });
+})();

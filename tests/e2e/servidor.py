@@ -56,4 +56,4 @@ def _entrar():
 
 
 if __name__ == '__main__':
-    app.run(port=5066)
+    app.run(port=int(os.getenv('PORT', '5066')))

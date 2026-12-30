@@ -1,0 +1,80 @@
+/* SID: chat do agente, aberto pelo símbolo no canto da tela */
+.sid-abrir, .sid-painel { display: none; }
+body.is-authenticated .sid-abrir { display: block; }
+
+.sid-abrir {
+    position: fixed; right: 22px; bottom: 22px; z-index: 1300;
+    width: 64px; height: 64px; padding: 0; border-radius: 50%; overflow: hidden; cursor: pointer;
+    border: 1px solid rgba(190, 214, 222, 0.55); background: #0f1519;
+    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.5);
+    transition: transform 0.18s ease, border-color 0.18s ease;
+}
+.sid-abrir img, .sid-topo img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.sid-abrir:hover { transform: translateY(-2px); border-color: #a9cdd8; }
+.sid-abrir[aria-expanded="true"] { visibility: hidden; }
+
+body.is-authenticated .sid-painel.aberto { display: flex; }
+.sid-painel {
+    position: fixed; right: 22px; bottom: 22px; z-index: 1300; flex-direction: column;
+    width: 430px; height: min(680px, calc(100vh - 110px));
+    background: #0f1519; color: #e8eef1; border: 1px solid rgba(190, 214, 222, 0.28); border-radius: 18px;
+    box-shadow: 0 24px 60px rgba(0, 0, 0, 0.6); overflow: hidden; font-size: 0.92rem; line-height: 1.45;
+}
+.sid-topo { display: flex; align-items: center; gap: 12px; padding: 12px 14px; border-bottom: 1px solid rgba(190, 214, 222, 0.16); }
+.sid-topo img { width: 42px; height: 42px; border-radius: 50%; border: 1px solid rgba(190, 214, 222, 0.35); }
+.sid-topo div { flex: 1; min-width: 0; }
+.sid-topo strong { display: block; font-size: 1.02rem; letter-spacing: 0.04em; }
+.sid-topo small { color: #9fb0b8; }
+.sid-fechar, .sid-anexar, .sid-enviar {
+    flex: 0 0 auto; width: 42px; height: 42px; border-radius: 11px; border: 1px solid transparent;
+    display: grid; place-items: center; background: transparent; color: #c9d6db; cursor: pointer;
+}
+.sid-painel svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.sid-fechar:hover, .sid-anexar:hover { background: rgba(190, 214, 222, 0.12); }
+.sid-enviar { background: #a9cdd8; color: #0f1519; }
+.sid-enviar:disabled, .sid-anexar:disabled { opacity: 0.45; cursor: default; }
+
+.sid-conversa { flex: 1; min-height: 0; overflow-y: auto; padding: 16px 14px; display: flex; flex-direction: column; gap: 10px; }
+.sid-msg { max-width: 92%; padding: 10px 13px; border-radius: 14px; overflow-wrap: anywhere; }
+.sid-painel .sid-msg p { margin: 0 0 6px; font-size: inherit; line-height: inherit; color: inherit; text-align: left; }
+.sid-painel .sid-msg p:last-child { margin-bottom: 0; }
+.sid-msg.sid { align-self: flex-start; background: #1a2329; border-bottom-left-radius: 4px; }
+.sid-msg.eu { align-self: flex-end; background: #24434d; border-bottom-right-radius: 4px; white-space: pre-wrap; }
+.sid-msg.erro { border: 1px solid rgba(245, 158, 11, 0.6); }
+.sid-msg ul { margin: 4px 0 6px; padding-left: 18px; }
+.sid-lista { width: 100%; margin: 8px 0 4px; border-collapse: collapse; font-size: 0.83rem; }
+.sid-lista td { padding: 6px 0; border-bottom: 1px solid rgba(190, 214, 222, 0.13); background: none; vertical-align: top; }
+.sid-lista td + td { padding-left: 10px; text-align: right; white-space: nowrap; }
+.sid-lista small { display: block; color: #9fb0b8; }
+.sid-lista small b { color: #f5d77a; font-weight: 600; }
+.sid-acoes { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 2px; }
+.sid-acoes button {
+    min-height: 38px; padding: 0 13px; border-radius: 10px; cursor: pointer; font: inherit; font-size: 0.86rem; font-weight: 600;
+    border: 1px solid rgba(169, 205, 216, 0.5); background: transparent; color: #cfe4eb;
+}
+.sid-acoes button:hover { background: rgba(169, 205, 216, 0.14); }
+.sid-acoes button.principal { background: #a9cdd8; border-color: #a9cdd8; color: #0f1519; }
+.sid-acoes button:disabled { opacity: 0.5; cursor: default; }
+.sid-pensando { color: #9fb0b8; animation: sid-pulsar 1.3s ease-in-out infinite; }
+@keyframes sid-pulsar { 50% { opacity: 0.45; } }
+
+.sid-escrever { display: flex; align-items: flex-end; gap: 6px; padding: 10px; border-top: 1px solid rgba(190, 214, 222, 0.16); }
+.sid-escrever textarea {
+    flex: 1; min-width: 0; max-height: 120px; min-height: 42px; resize: none; padding: 10px 12px; border-radius: 11px;
+    border: 1px solid rgba(190, 214, 222, 0.25); background: #0a0e11; color: inherit; font: inherit; line-height: 1.4;
+}
+.sid-painel.soltar { outline: 2px dashed #a9cdd8; outline-offset: -8px; }
+.sid-painel :focus-visible, .sid-abrir:focus-visible { outline: 2px solid #a9cdd8; outline-offset: 2px; }
+
+/* Na revisão, os botões do rodapé não ficam por baixo do símbolo */
+body.is-authenticated #reviewSection.full-screen-mode .action-bar { padding-right: 96px; }
+
+@media (max-width: 600px) {
+    .sid-painel { inset: 0; width: auto; height: auto; border: 0; border-radius: 0; }
+    .sid-abrir { right: 14px; bottom: 14px; width: 58px; height: 58px; }
+    body.is-authenticated #reviewSection.full-screen-mode .action-bar { padding-right: 1rem; padding-bottom: 84px; }
+}
+@media (prefers-reduced-motion: reduce) {
+    .sid-abrir { transition: none; }
+    .sid-pensando { animation: none; }
+}

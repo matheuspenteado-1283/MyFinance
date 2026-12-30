@@ -120,6 +120,21 @@ a calculá-la como informação auxiliar, só para esses totais. Não substitui 
 revisão, só aparece quando a moeda não é EUR. Se a cotação falhar, o campo fica vazio, com aviso, e pode
 ser recalculado depois. Um total que dependa dele mostra que está incompleto.
 
+#### 4.2.2 Chat da SID
+
+Pedido do Matheus em 2026-12-30: o agente é um chat, a **SID**, aberto pelo símbolo dela no canto da tela
+(`modules/sid`, `static/js/sid.js`). O usuário anexa o extrato, a SID lê, converte e categoriza com o histórico
+dele, e depois faz as correções em massa que ele pedir por escrito.
+
+- O extrato em curso é o mesmo da tela de revisão. As correções aplicam-se logo e nada é gravado sem o usuário mandar.
+- Sem extrato em curso, o pedido vale para os lançamentos já gravados: a SID mostra quantos são, pede
+  confirmação e permite desfazer. Não apaga lançamentos gravados.
+- Cada pedido vira uma operação (`acao`, `filtro`, `mudar`). Os mais comuns são entendidos no próprio app; os
+  outros seguem para o Hermes, se `HERMES_URL` e `HERMES_API_KEY` existirem. O app valida a operação e executa-a.
+- Ao Hermes segue a frase do usuário, sem e-mails, IBAN, números longos e nomes registados, e a lista de
+  categorias. Lançamentos, valores do extrato e contas não seguem.
+- **Por fazer (Entrega 2):** o Hermes sugerir a categoria do que o histórico não resolve.
+
 ### 4.3 Gravação direta
 
 - **Início:** o usuário confere a tabela e grava com um clique, como hoje.

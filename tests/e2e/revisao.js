@@ -1,32 +1,14 @@
 // Teste da tela de revisão no navegador. Precisa de tests/e2e/servidor.py a correr.
 //   TOMSELECT=<pasta dist do tom-select> CAPTURAS=<pasta> node tests/e2e/revisao.js
-const { chromium } = require('playwright');
 const assert = require('node:assert');
-const fs = require('node:fs');
-const path = require('node:path');
-
-const BASE = process.env.BASE_URL || 'http://127.0.0.1:5066';
-const DIST = process.env.TOMSELECT;
-const CAPTURAS = process.env.CAPTURAS;
+const { preparar } = require('./comum');
 
 const COM_MOEDA = 'Data,Descrição,Valor (R$)\n03/12/2026,DROGASIL,"-62,90"\n' +
     '04/12/2026,COMPRA CONTINENTE PALMELA 9987,"-10,00"\n05/12/2026,LOJA <b>NOVA</b>,"-5,00"\n';
 const SEM_MOEDA = 'Data,Descrição,Valor\n06/12/2026,DROGASIL,-20.00\n07/12/2026,PADARIA XPTO,-3.00\n';
 
 (async () => {
-    const browser = await chromium.launch();
-    const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2 });
-    const page = await ctx.newPage();
-    const erros = [];
-    page.on('pageerror', e => erros.push(e.message));
-    page.on('dialog', d => d.accept());
-    await page.route(/^https?:\/\/(?!127\.0\.0\.1)/, r => {
-        const u = r.request().url();
-        if (u.includes('tom-select') && u.endsWith('.js')) return r.fulfill({ contentType: 'text/javascript', body: fs.readFileSync(path.join(DIST, 'js/tom-select.complete.min.js')) });
-        if (u.includes('tom-select') && u.endsWith('.css')) return r.fulfill({ contentType: 'text/css', body: fs.readFileSync(path.join(DIST, 'css/tom-select.default.min.css')) });
-        return r.abort();
-    });
-    const foto = n => CAPTURAS ? page.screenshot({ path: path.join(CAPTURAS, n + '.png') }) : null;
+    const { browser, page, erros, foto, BASE } = await preparar();
     const abrir = async () => {
         await page.goto(BASE + '/_entrar');
         await page.goto(BASE + '/');
