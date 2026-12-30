@@ -5,13 +5,14 @@ import traceback
 import datetime
 import pandas as pd
 from flask import request, jsonify, send_file, session, current_app
-from werkzeug.utils import secure_filename
 
 from . import bp
+from config import caminho_upload
 from .db import (
     get_despesas_mensais, save_despesas_mensais_batch, add_despesa_mensal,
     update_despesa_mensal, delete_despesa_mensal, delete_despesas_mensais_batch,
     clear_despesas_mensais, consolidar_despesas_anuais, get_consolidacao_tipo_despesa,
+    contar_sem_cotacao, recalcular_eur,
     get_meses_disponiveis, check_duplicates_with_data, get_relatorio_mensal_v2,
 )
 from modules.cadastros.db.usuarios import get_pagador_labels
@@ -67,8 +68,26 @@ def api_save_batch_despesas_mensais():
     if 'user_email' not in session:
         return jsonify({'error': 'Não logado'}), 401
     rows = request.json or []
+    for r in rows:
+        r['moeda'] = normalizar(r.get('moeda'))
+    if any(not r['moeda'] for r in rows):
+        return jsonify({'error': 'Indique a moeda de todos os lançamentos antes de gravar.'}), 400
     result = save_despesas_mensais_batch(session['user_email'], rows)
     return jsonify({'status': 'ok', **result})
+
+
+@bp.route('/api/despesas_mensais/sem_cotacao', methods=['GET'])
+def api_despesas_sem_cotacao():
+    if 'user_email' not in session:
+        return jsonify({'error': 'Não logado'}), 401
+    return jsonify({'total': contar_sem_cotacao(session['user_email'])})
+
+
+@bp.route('/api/despesas_mensais/recalcular_eur', methods=['POST'])
+def api_recalcular_eur():
+    if 'user_email' not in session:
+        return jsonify({'error': 'Não logado'}), 401
+    return jsonify(recalcular_eur(session['user_email']))
 
 
 @bp.route('/api/despesas_mensais', methods=['POST'])
@@ -132,7 +151,7 @@ def api_upload_despesas_mensais():
     if not file.filename.endswith(('.csv', '.xls', '.xlsx')):
         return jsonify({'error': 'Arquivo inválido'}), 400
 
-    filepath = os.path.join(current_app.config['UPLOAD_FOLDER'], secure_filename(file.filename))
+    filepath = caminho_upload(current_app.config['UPLOAD_FOLDER'], file.filename)
     file.save(filepath)
     preview_data = []
     try:

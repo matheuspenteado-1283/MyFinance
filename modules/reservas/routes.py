@@ -2,9 +2,9 @@ import os
 import io
 import pandas as pd
 from flask import request, jsonify, send_file, session, current_app
-from werkzeug.utils import secure_filename
 
 from . import bp
+from config import caminho_upload
 from exchange_api import CotacaoIndisponivel, get_exchange_rate
 from .db import (
     get_all_posicoes, add_posicao, update_posicao, delete_posicao, clear_posicoes,
@@ -98,7 +98,7 @@ def api_upload_reservas():
     if 'file' not in request.files:
         return jsonify({'error': 'Nenhum arquivo'}), 400
     file = request.files['file']
-    filepath = os.path.join(current_app.config['UPLOAD_FOLDER'], secure_filename(file.filename))
+    filepath = caminho_upload(current_app.config['UPLOAD_FOLDER'], file.filename)
     file.save(filepath)
     try:
         filename = file.filename.lower()

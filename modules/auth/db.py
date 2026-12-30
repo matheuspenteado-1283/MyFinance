@@ -165,6 +165,7 @@ def change_user_email(current_email: str, password: str, new_email: str) -> dict
             # extratos: regras aprendidas e importações
             'categorias_aprendidas',
             'extrato_importacoes',
+            'categorizacao_medicoes',
             # agente e preferências
             'ai_analyses',
             'ai_chat_history',
@@ -213,5 +214,6 @@ def limpar_dados_usuario(email: str):
     c.execute('DELETE FROM lcto_impostos WHERE LOWER(user_email) = %s', (email_lower,))
     c.execute('DELETE FROM lcto_emprestimos WHERE LOWER(user_email) = %s', (email_lower,))
     c.execute('DELETE FROM categorias_aprendidas WHERE LOWER(user_email) = %s', (email_lower,))
+    c.execute('DELETE FROM categorizacao_medicoes WHERE LOWER(user_email) = %s', (email_lower,))
     conn.commit()
     conn.close()

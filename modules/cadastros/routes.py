@@ -2,7 +2,6 @@ import os
 import io
 import pandas as pd
 from flask import request, jsonify, send_file, session, current_app
-from werkzeug.utils import secure_filename
 
 from . import bp
 from modules.auth.db import verify_user
@@ -24,7 +23,7 @@ from .db.usuarios import get_pagador_labels, save_pagador_labels
 from .db.tipo_imposto import (
     get_all_tipo_imposto, add_tipo_imposto, update_tipo_imposto, delete_tipo_imposto, clear_tipo_imposto,
 )
-from config import allowed_file
+from config import allowed_file, caminho_upload
 from modules.extratos.moeda import normalizar
 
 
@@ -73,7 +72,7 @@ def api_upload_despesas():
     if not file or not allowed_file(file.filename):
         return jsonify({'error': 'Arquivo inválido'}), 400
 
-    filepath = os.path.join(current_app.config['UPLOAD_FOLDER'], secure_filename(file.filename))
+    filepath = caminho_upload(current_app.config['UPLOAD_FOLDER'], file.filename)
     file.save(filepath)
     despesas_processadas = process_despesas_file(filepath)
 
@@ -175,7 +174,7 @@ def api_upload_contas():
     if 'file' not in request.files:
         return jsonify({'error': 'Nenhum arquivo'}), 400
     file = request.files['file']
-    filepath = os.path.join(current_app.config['UPLOAD_FOLDER'], secure_filename(file.filename))
+    filepath = caminho_upload(current_app.config['UPLOAD_FOLDER'], file.filename)
     file.save(filepath)
     try:
         filename = file.filename.lower()
@@ -269,7 +268,7 @@ def api_upload_receitas():
     file = request.files['file']
     if not file.filename.endswith(('.csv', '.xls', '.xlsx')):
         return jsonify({'error': 'Arquivo inválido'}), 400
-    filepath = os.path.join(current_app.config['UPLOAD_FOLDER'], secure_filename(file.filename))
+    filepath = caminho_upload(current_app.config['UPLOAD_FOLDER'], file.filename)
     file.save(filepath)
     try:
         filename = file.filename.lower()
@@ -350,7 +349,7 @@ def api_upload_investimentos():
     if 'file' not in request.files:
         return jsonify({'error': 'Nenhum arquivo'}), 400
     file = request.files['file']
-    filepath = os.path.join(current_app.config['UPLOAD_FOLDER'], secure_filename(file.filename))
+    filepath = caminho_upload(current_app.config['UPLOAD_FOLDER'], file.filename)
     file.save(filepath)
     try:
         filename = file.filename.lower()
@@ -451,7 +450,7 @@ def api_upload_tipo_imposto():
     if 'file' not in request.files:
         return jsonify({'error': 'Nenhum arquivo'}), 400
     file = request.files['file']
-    filepath = os.path.join(current_app.config['UPLOAD_FOLDER'], secure_filename(file.filename))
+    filepath = caminho_upload(current_app.config['UPLOAD_FOLDER'], file.filename)
     file.save(filepath)
     try:
         df = pd.read_excel(filepath) if filepath.endswith(('.xls', '.xlsx')) else pd.read_csv(filepath)

@@ -2,10 +2,10 @@ import hashlib
 import io
 import os
 import traceback
+from collections import Counter
 
 import pandas as pd
 from flask import request, jsonify, send_file, current_app, session
-from werkzeug.utils import secure_filename
 
 from . import bp
 from .parser import process_file, process_despesas_file, _debug_file
@@ -18,16 +18,21 @@ from .db import (
     confirmar_importacao,
     descartar_importacao,
     promover_receita,
+    criar_medicao,
+    atualizar_medicao,
 )
+from .categorizer import Categorizador
+from .moeda import aplicar_moeda_e_cambio
 from . import fingerprint, anonymizer, validator, recipes, induction, standard
 from .errors import ExtratoError, LayoutDesconhecido, ArquivoIlegivel, ReceitaFalhou
-from config import allowed_file
+from config import allowed_file, caminho_upload
+from exchange_api import cotacao_ou_none
 from modules.auth import login_required
+from modules.cadastros.db.contas import get_moeda_conta
 
 
 def _salvar_upload(file):
-    filename = secure_filename(file.filename)
-    filepath = os.path.join(current_app.config['UPLOAD_FOLDER'], filename)
+    filepath = caminho_upload(current_app.config['UPLOAD_FOLDER'], file.filename)
     file.save(filepath)
     return filepath
 
@@ -98,15 +103,13 @@ def upload_file():
 
     for file in files:
         if file and allowed_file(file.filename):
-            filename = secure_filename(file.filename)
-            filepath = os.path.join(current_app.config['UPLOAD_FOLDER'], filename)
-            file.save(filepath)
+            filepath = _salvar_upload(file)
             try:
                 file_transactions = process_file(filepath)
                 debug_info.append(_debug_file(filepath))
                 all_transactions.extend(file_transactions)
             except Exception as e:
-                debug_info.append({'file': filename, 'error': str(e),
+                debug_info.append({'file': file.filename, 'error': str(e),
                                    'trace': traceback.format_exc()})
             finally:
                 _remover_upload(filepath)
@@ -118,10 +121,46 @@ def upload_file():
             'debug': debug_info,
         }), 400
 
+    conta = request.form.get('conta_bancaria')
+    aplicar_moeda_e_cambio(all_transactions, get_moeda_conta(user_email, conta))
+
+    categorizador = Categorizador.do_usuario(user_email)
+    for t in all_transactions:
+        t.update(categorizador.classificar(t['descricao'], t.get('receita')))
+
+    try:
+        medicao_id = criar_medicao(user_email, Counter(t['origem'] for t in all_transactions))
+    except Exception:  # a medição é acessória: nunca impede a importação
+        traceback.print_exc()
+        medicao_id = None
+
     return jsonify({
         'message': f'Extração concluída: {len(all_transactions)} transações processadas.',
         'transactions': all_transactions,
+        'medicao_id': medicao_id,
     }), 200
+
+
+@bp.route('/extratos/cotacoes', methods=['POST'])
+@login_required
+def cotacoes():
+    """Cotação para EUR de cada item {data, moeda}, ou null quando não a há."""
+    itens = (request.get_json(silent=True) or {}).get('itens') or []
+    return jsonify({'cotacoes': [
+        cotacao_ou_none(i.get('data') or 'latest', i.get('moeda')) for i in itens
+    ]})
+
+
+@bp.route('/extratos/medicoes/<int:medicao_id>', methods=['POST'])
+@login_required
+def fechar_medicao(medicao_id):
+    corpo = request.get_json(silent=True) or {}
+    contagens = [corpo.get(k, 0) for k in ('confirmadas', 'corrigidas', 'nao_categorizadas')]
+    if not all(type(n) is int and n >= 0 for n in contagens):
+        return jsonify({'error': 'Contagens inválidas'}), 400
+    if not atualizar_medicao(session['user_email'], medicao_id, *contagens):
+        return jsonify({'error': 'Medição não encontrada'}), 404
+    return jsonify({'status': 'ok'})
 
 
 @bp.route('/save_category', methods=['POST'])

@@ -1,7 +1,9 @@
 import math
 import re
+import time
 
 from db.connection import get_connection
+from exchange_api import cotacao_ou_none
 from modules.cadastros.db.usuarios import get_pagador_labels
 
 _DDMM = re.compile(r'^(\d{2})/(\d{2})/(\d{4})$')
@@ -226,6 +228,43 @@ def update_despesa_mensal(user_email, d_id, row):
     ))
     conn.commit()
     conn.close()
+
+
+# valor_eur é REAL: importações antigas de planilhas podem ter gravado NaN.
+_SEM_EUR = "user_email=%s AND (valor_eur IS NULL OR valor_eur::text = 'NaN') AND COALESCE(valor_original, 0) <> 0"
+
+
+def contar_sem_cotacao(user_email):
+    conn = get_connection()
+    row = conn.execute(f'SELECT COUNT(*) AS n FROM despesas_mensais WHERE {_SEM_EUR}', (user_email,)).fetchone()
+    conn.close()
+    return row['n']
+
+
+def recalcular_eur(user_email):
+    """Preenche o equivalente em EUR dos lançamentos gravados sem cotação, e das receitas
+    geradas a partir deles. Não altera o valor na moeda da despesa."""
+    conn = get_connection()
+    rows = conn.execute(
+        f'SELECT id, data, moeda, valor_original FROM despesas_mensais WHERE {_SEM_EUR}', (user_email,)).fetchall()
+    atualizados = 0
+    limite = time.monotonic() + 60  # abaixo dos 120 s do servidor; o resto fica para a próxima
+    for r in rows:
+        if time.monotonic() > limite:
+            break
+        cambio = cotacao_ou_none(r['data'], r['moeda'])
+        if cambio is None:
+            continue
+        valor_eur = round(r['valor_original'] * cambio, 2)
+        conn.execute('UPDATE despesas_mensais SET cambio_eur=%s, valor_eur=%s WHERE id=%s AND user_email=%s',
+                     (cambio, valor_eur, r['id'], user_email))
+        conn.execute('UPDATE receitas_mensais SET cotacao=%s, valor_eur=%s '
+                     'WHERE despesa_mensal_id=%s AND user_email=%s AND valor_eur IS NULL',
+                     (cambio, valor_eur, r['id'], user_email))
+        atualizados += 1
+    conn.commit()
+    conn.close()
+    return {'atualizados': atualizados, 'restantes': len(rows) - atualizados}
 
 
 def delete_despesa_mensal(user_email, d_id):

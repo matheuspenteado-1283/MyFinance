@@ -1,6 +1,8 @@
 import os
 import datetime
+import uuid
 from dotenv import load_dotenv
+from werkzeug.utils import secure_filename
 
 load_dotenv(override=True)
 
@@ -25,6 +27,11 @@ def configure_app(app):
 
     app.json_provider_class = _JSONProvider
     app.json = _JSONProvider(app)
+
+
+def caminho_upload(pasta, filename):
+    """Caminho único por envio: dois usuários com um arquivo do mesmo nome não se misturam."""
+    return os.path.join(pasta, f'{uuid.uuid4().hex}_{secure_filename(filename)}')
 
 
 def allowed_file(filename):
