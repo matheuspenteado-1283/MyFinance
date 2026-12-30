@@ -196,7 +196,8 @@ O ciclo:
 
 A VPS tem o Hermes **0.22.5** em Docker, com 13 perfis. O agente da SID é o perfil `myfinance-sid`, copiado do
 `myfinance-extrator`, que continua igual. `deploy/hermes/configurar-sid.sh` cria-o com os limites abaixo e foi
-testado na imagem oficial v0.22.5. Falta a publicação por HTTPS, que depende da rede do contêiner e do domínio.
+testado na imagem oficial v0.22.5. `deploy/hermes/publicar-sid.sh` publica por HTTPS só o caminho de conversa desse
+perfil, no Traefik e no endereço que o Hermes já tem na VPS.
 
 - Perfil próprio para o MyFinance, separado dos outros agentes da VPS.
 - API ligada: `API_SERVER_ENABLED=true` e `API_SERVER_KEY` longa e aleatória.
