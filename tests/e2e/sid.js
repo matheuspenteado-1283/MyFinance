@@ -45,11 +45,22 @@ const EXTRATO = 'Data,Descrição,Valor\n03/11/2026,DROGASIL,-62.90\n04/11/2026,
     await clicar('Sim, lembrar');
 
     // Correções em massa e desfazer
+    // A SID pergunta sempre antes de mudar, mesmo no que ainda não foi gravado.
     await escrever('tudo que for Uber é Transporte');
+    assert.match(await ultima(), /Mudo 2 lançamentos com “uber” para: categoria Transporte\?/);
+    await foto('sid-3-pergunta');
+    assert.equal(await page.evaluate(() => parsedTransactions.filter(t => t.categoria === 'Transporte').length), 0);
+    await escrever('não');
+    assert.equal(await page.evaluate(() => parsedTransactions.filter(t => t.categoria === 'Transporte').length), 0);
+    await escrever('sim');
+    assert.match(await ultima(), /Não tenho nada à espera/);
+    await escrever('tudo que for Uber é Transporte');
+    await escrever('sim, pode');
     assert.match(await ultima(), /Mudei 2 lançamentos com “uber”: categoria Transporte/);
     await clicar('Desfazer');
     assert.equal(await page.evaluate(() => parsedTransactions.filter(t => t.categoria === 'Transporte').length), 0);
     await escrever('tudo que for Uber é Transporte');
+    await clicar('Alterar 2 lançamentos');
     await clicar('Confirmar 1 sugestão');
     await foto('sid-3-correcoes');
 
@@ -59,9 +70,12 @@ const EXTRATO = 'Data,Descrição,Valor\n03/11/2026,DROGASIL,-62.90\n04/11/2026,
     assert.equal(await page.evaluate(() => document.querySelector('#tableBody tr:nth-child(3) .col-categoria select').value), 'Transporte');
     await page.fill('#tableBody tr:nth-child(5) input[id^=com_]', 'nota minha');
     await escrever('Loja nova é lazer');
+    await clicar('Alterar 1 lançamento');
     assert.equal(await page.evaluate(() => document.querySelector('#tableBody tr:nth-child(5) .col-categoria select').value), 'Lazer');
     assert.equal(await page.inputValue('#tableBody tr:nth-child(5) input[id^=com_]'), 'nota minha');
     await escrever('muda os Comentários da Drogasil para SID-301226');
+    assert.equal(await page.inputValue('#tableBody tr:nth-child(1) input[id^=com_]'), '');
+    await escrever('confirmo');
     assert.match(await ultima(), /comentário “SID-301226”/);
     assert.equal(await page.inputValue('#tableBody tr:nth-child(1) input[id^=com_]'), 'SID-301226');
     await foto('sid-4-tabela');
@@ -69,7 +83,12 @@ const EXTRATO = 'Data,Descrição,Valor\n03/11/2026,DROGASIL,-62.90\n04/11/2026,
     assert.match(await ultima(), /por exemplo/);
 
     // Gravar escrevendo
-    const [r] = await Promise.all([page.waitForResponse(x => x.url().endsWith('/api/sid/gravar')), escrever('grava')]);
+    let gravou = false;
+    page.on('request', x => { gravou = gravou || x.url().endsWith('/api/sid/gravar'); });
+    await escrever('grava');
+    assert.match(await ultima(), /Gravo 5 lançamentos em Despesas Mensais\?/);
+    assert.ok(!gravou, 'gravou sem confirmação');
+    const [r] = await Promise.all([page.waitForResponse(x => x.url().endsWith('/api/sid/gravar')), escrever('pode gravar')]);
     assert.equal((await r.json()).gravados, 5);
     assert.deepEqual(r.request().postDataJSON().lancamentos.map(t => [t.categoria, t.moeda, t.periodo, t.conta_bancaria]),
         ['Saúde', 'Mercado', 'Transporte', 'Transporte', 'Lazer'].map(c => [c, 'BRL', '2026-11', 'Banco Novo']));
@@ -88,15 +107,22 @@ const EXTRATO = 'Data,Descrição,Valor\n03/11/2026,DROGASIL,-62.90\n04/11/2026,
     const categorias = c => page.waitForFunction(c => [...document.querySelectorAll('#dmTableBody tr')].filter(t => /UBER/.test(t.textContent)).every(t => t.textContent.includes(c)), c, { timeout: 5000 });
     await categorias('Lazer');
     await escrever('desfaz');
+    assert.match(await ultima(), /Desfaço a última correção\?/);
+    await escrever('ok');
     assert.match(await ultima(), /repus 2 lançamentos/);
     await categorias('Transporte');
 
     await escrever('muda os Comentários e coloca SID-301226');
     assert.match(await ultima(), /Mudo para: comentário “SID-301226”/);
+    assert.ok(!/SID-301226.*SID-301226/s.test(await page.textContent('#dmTableBody')));
     await foto('sid-6-comentarios');
+    await escrever('sim, menos os da Drogasil');
+    assert.ok(!/SID-301226.*SID-301226/s.test(await page.textContent('#dmTableBody')));
+    await escrever('muda os Comentários e coloca SID-301226');
     await clicar('Alterar 8 lançamentos');
     await page.waitForFunction(() => (document.getElementById('dmTableBody').textContent.match(/SID-301226/g) || []).length >= 5);
     await escrever('desfaz');
+    await clicar('Desfazer');
     await page.waitForFunction(() => /nota minha/.test(document.getElementById('dmTableBody').textContent));
 
     // Perguntas: responde com os dados, sem alterar nada
@@ -113,7 +139,7 @@ const EXTRATO = 'Data,Descrição,Valor\n03/11/2026,DROGASIL,-62.90\n04/11/2026,
     await foto('sid-9-lancar');
     await page.locator('.sid-acoes button', { hasText: /^Lançar/ }).last().click();
     await pronta();
-    assert.match(await ultima(), /Lançado em Despesas Mensais, período 11\/2026/);
+    assert.match(await ultima(), /Lançado em Despesas Mensais: Almoço Teste, .*período 11\/2026/);
     await page.waitForFunction(() => document.getElementById('dmTableBody').textContent.includes('Almoço Teste'));
 
     // Segundo envio do mesmo extrato: aprendeu, lembra a moeda e não duplica

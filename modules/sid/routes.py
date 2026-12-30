@@ -28,6 +28,12 @@ def _operacao_invalida(erro):
     return jsonify({'resposta': str(erro)})
 
 
+def _so_confirmado(corpo):
+    """Regra do app: a SID só altera dados depois de o usuário responder que sim à pergunta dela."""
+    if corpo.get('confirmado') is not True:
+        raise OperacaoInvalida('Preciso da sua confirmação antes de alterar. Não mudei nada.')
+
+
 def _fuso(corpo):
     fuso = corpo.get('fuso')
     return fuso if type(fuso) is int and abs(fuso) <= 14 * 60 else 0
@@ -126,7 +132,7 @@ def _regras(linhas):
 @bp.route('/api/sid/mensagem', methods=['POST'])
 @login_required
 def mensagem():
-    """Aplica o pedido ao extrato em curso ou, se não houver, propõe-o para os já gravados."""
+    """Responde ou propõe. Nada muda sem `confirmado`, que só vale para o extrato aberto: o resto tem rota própria."""
     user = session['user_email']
     corpo = request.get_json(silent=True) or {}
     ctx = db.contexto(user)
@@ -141,7 +147,8 @@ def mensagem():
     if op['acao'] == 'lancar':
         return jsonify(_propor_lancamento(user, op['lancamento'], corpo, ctx))
     if linhas:
-        return jsonify(_no_extrato(linhas, op, ctx))
+        return jsonify(_no_extrato(linhas, op, ctx) if corpo.get('confirmado') is True
+                       else _propor_no_extrato(linhas, op, ctx))
     return jsonify(_propor_nos_gravados(user, op, ctx, _fuso(corpo)))
 
 
@@ -181,6 +188,7 @@ def lancar_confirmado():
     """Grava o lançamento novo que o usuário acabou de confirmar."""
     user = session['user_email']
     corpo = request.get_json(silent=True) or {}
+    _so_confirmado(corpo)
     ctx = db.contexto(user)
     novo = validar({'acao': 'lancar', 'lancamento': corpo.get('lancamento')}, ctx)['lancamento']
     t, achada, _ = lancar.montar(user, novo, ctx, _hoje(corpo), db.moedas_das_contas(user))
@@ -191,12 +199,34 @@ def lancar_confirmado():
     if t['categoria'] not in (NAO_CATEGORIZADO, achada['categoria']):
         db.aprender_agora(user, _regras([{**t, 'mudou': True}]))
     receita = ' Para aparecer em Receitas Mensais, use lá o botão “Sincronizar de Despesas”.' if t['receita'] else ''
-    return jsonify({'resposta': f'Lançado em Despesas Mensais, período {mes_br(t["periodo"])}.{receita}',
+    return jsonify({'resposta': f'Lançado em Despesas Mensais: {t["descricao"]}, categoria {t["categoria"]}, '
+                                f'período {mes_br(t["periodo"])}.{receita}',
                     'gravados': 1, 'periodo': t['periodo']})
 
 
 def _nada(op):
     return {'resposta': f'Não encontrei lançamentos {descrever_filtro(op["filtro"])}.'.replace(' .', '.')}
+
+
+def _propor_no_extrato(linhas, op, ctx):
+    escolhidas = filtrar(linhas, op['filtro'])
+    if op['acao'] == 'confirmar_sugestoes':
+        escolhidas = confirmar_sugestoes([dict(t) for t in escolhidas], ctx)
+        if not escolhidas:
+            return {'resposta': 'Não há sugestões por confirmar.'}
+        texto = f'Confirmo {plural(len(escolhidas), "sugestão", "sugestões")}?'
+    elif not escolhidas:
+        return _nada(op)
+    else:
+        quais = f'{plural(len(escolhidas))} {descrever_filtro(op["filtro"])}'.strip()
+        texto = (f'Retiro {quais} deste extrato?' if op['acao'] == 'excluir'
+                 else f'Mudo {quais} para: {descrever_mudanca(op["mudar"], ctx)}?')
+    return {'resposta': texto, 'confirmar': {'operacao': op, 'extrato': True, 'total': len(escolhidas)},
+            'exemplos': _exemplos(escolhidas)}
+
+
+def _exemplos(linhas):
+    return [{k: t.get(k) for k in ('data', 'descricao', 'valor_original', 'moeda', 'categoria')} for t in linhas[:5]]
 
 
 def _no_extrato(linhas, op, ctx):
@@ -233,10 +263,11 @@ def _propor_nos_gravados(user, op, ctx, fuso):
         return {'resposta': f'São {len(escolhidas)} lançamentos. Faça por partes, por exemplo mês a mês.'}
     escolhidas.sort(key=lambda t: str(t['data'] or ''), reverse=True)
     quais = f'{plural(len(escolhidas), "lançamento gravado", "lançamentos gravados")} {descrever_filtro(op["filtro"])}'
-    return {'resposta': f'Encontrei {quais.strip()}. Mudo para: {descrever_mudanca(op["mudar"], ctx)}?',
-            'confirmar': {'operacao': op, 'ids': [t['id'] for t in escolhidas]},
-            'exemplos': [{k: t[k] for k in ('data', 'descricao', 'valor_original', 'moeda', 'categoria')}
-                         for t in escolhidas[:5]]}
+    ensina = ' Também passo a categorizar assim os próximos.' if op['mudar'].get('categoria', NAO_CATEGORIZADO) \
+        != NAO_CATEGORIZADO else ''
+    return {'resposta': f'Encontrei {quais.strip()}.{ensina} Mudo para: {descrever_mudanca(op["mudar"], ctx)}?',
+            'confirmar': {'operacao': op, 'ids': [t['id'] for t in escolhidas], 'total': len(escolhidas)},
+            'exemplos': _exemplos(escolhidas)}
 
 
 @bp.route('/api/sid/aplicar', methods=['POST'])
@@ -245,6 +276,7 @@ def aplicar():
     """Executa nos gravados o que o usuário acabou de confirmar, só nos lançamentos que ele viu."""
     user = session['user_email']
     corpo = request.get_json(silent=True) or {}
+    _so_confirmado(corpo)
     ctx = db.contexto(user)
     op = validar(corpo.get('operacao'), ctx)
     if op['acao'] != 'alterar':
@@ -272,6 +304,7 @@ def aplicar():
 @bp.route('/api/sid/desfazer/<int:alteracao_id>', methods=['POST'])
 @login_required
 def desfazer(alteracao_id):
+    _so_confirmado(request.get_json(silent=True) or {})
     r = db.desfazer(session['user_email'], alteracao_id)
     if r is None:
         return jsonify({'error': 'Não há nada para desfazer.'}), 404
@@ -285,7 +318,10 @@ def desfazer(alteracao_id):
 @login_required
 def gravar():
     user = session['user_email']
-    linhas = _lancamentos(request.get_json(silent=True) or {})
+    corpo = request.get_json(silent=True) or {}
+    linhas = _lancamentos(corpo)
+    if linhas:
+        _so_confirmado(corpo)
     if not linhas:
         raise OperacaoInvalida('Não há nenhum extrato por gravar. Anexe um para começar.')
     if any(not normalizar_moeda(t.get('moeda')) for t in linhas):

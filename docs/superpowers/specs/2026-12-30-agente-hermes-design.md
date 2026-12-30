@@ -126,7 +126,11 @@ Pedido do Matheus em 2026-12-30: o agente é um chat, a **SID**, aberto pelo sí
 (`modules/sid`, `static/js/sid.js`). O usuário anexa o extrato, a SID lê, converte e categoriza com o histórico
 dele, e depois faz as correções em massa que ele pedir por escrito.
 
-- O extrato em curso é o mesmo da tela de revisão. As correções aplicam-se logo e nada é gravado sem o usuário mandar.
+- **Só altera com autorização (regra do Matheus):** a SID pergunta, mostra o que vai mudar e só avança depois do sim, no
+  botão ou por escrito. Vale para corrigir, retirar, confirmar sugestões, lançar, gravar e desfazer, também no extrato
+  aberto. Um "sim, mas..." é um pedido novo, não uma autorização. `/api/sid/mensagem` nunca escreve no banco, e as rotas
+  que escrevem recusam pedidos sem `confirmado`. O Hermes não tem acesso a nenhuma delas.
+- O extrato em curso é o mesmo da tela de revisão.
 - Sem extrato em curso, o pedido vale para os lançamentos já gravados: a SID mostra quantos são, pede
   confirmação e permite desfazer. Não apaga lançamentos gravados.
 - Cada pedido vira uma operação (`acao`, `filtro`, `mudar`). Os mais comuns são entendidos no próprio app; os

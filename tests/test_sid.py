@@ -36,6 +36,22 @@ def pedir(c, mensagem, lancamentos=()):
     return r.json
 
 
+def autorizar(c, r, linhas):
+    """O "sim" do usuário à proposta da SID para o extrato aberto."""
+    return c.post('/api/sid/mensagem', json={'operacao': r['confirmar']['operacao'], 'confirmado': True,
+                                             'lancamentos': list(linhas)}).json
+
+
+def corrigir(c, mensagem, lancamentos):
+    r = pedir(c, mensagem, lancamentos)
+    assert 'lancamentos' not in r and r['resposta'].endswith('?')
+    return autorizar(c, r, lancamentos)
+
+
+def confirmado(corpo):
+    return {**corpo, 'confirmado': True}
+
+
 def categorias(db, email=A):
     return {r['descricao']: r['categoria_final'] for r in
             db.todos('SELECT descricao, categoria_final FROM despesas_mensais WHERE user_email=%s', (email,))}
@@ -47,7 +63,7 @@ def test_exige_login(app, db, rota):
 
 
 def test_corrige_o_extrato_em_curso_sem_gravar(dados, cliente):
-    r = pedir(cliente(A), 'tudo que for Uber é Transporte', [lanc('UBER X'), lanc('LIDL')])
+    r = corrigir(cliente(A), 'tudo que for Uber é Transporte', [lanc('UBER X'), lanc('LIDL')])
     assert [t['categoria'] for t in r['lancamentos']] == ['Transporte', 'Não Categorizado']
     assert r['alterados'] == 1 and '1 lançamento' in r['resposta']
     assert categorias(dados)['UBER TRIP 1'] == 'Lazer'
@@ -55,25 +71,25 @@ def test_corrige_o_extrato_em_curso_sem_gravar(dados, cliente):
 
 def test_gravar_aprende_e_nao_duplica(dados, cliente):
     c = cliente(A)
-    linhas = pedir(c, 'Uber é Transporte', [lanc('UBER X'), lanc('LIDL')])['lancamentos']
-    r = c.post('/api/sid/gravar', json={'lancamentos': linhas}).json
+    linhas = corrigir(c, 'Uber é Transporte', [lanc('UBER X'), lanc('LIDL')])['lancamentos']
+    r = c.post('/api/sid/gravar', json=confirmado({'lancamentos': linhas})).json
     assert r['gravados'] == 2
     assert categorias(dados)['UBER X'] == 'Transporte'
     regras = {x['padrao_descricao'] for x in dados.todos('SELECT * FROM categorias_aprendidas WHERE user_email=%s', (A,))}
     assert regras == {'uber', 'uber x'}
     from modules.extratos.categorizer import Categorizador
     assert Categorizador.do_usuario(A).classificar('UBER EATS 99')['categoria'] == 'Transporte'
-    assert c.post('/api/sid/gravar', json={'lancamentos': linhas}).json['gravados'] == 0
+    assert c.post('/api/sid/gravar', json=confirmado({'lancamentos': linhas})).json['gravados'] == 0
 
 
 def test_gravar_sem_moeda_recusa_tudo(dados, cliente):
-    r = cliente(A).post('/api/sid/gravar', json={'lancamentos': [lanc('X'), lanc('Y', moeda=None)]})
+    r = cliente(A).post('/api/sid/gravar', json=confirmado({'lancamentos': [lanc('X'), lanc('Y', moeda=None)]}))
     assert r.status_code == 400
     assert 'X' not in categorias(dados)
 
 
 def test_gravar_nao_aceita_categoria_de_fora(dados, cliente):
-    cliente(A).post('/api/sid/gravar', json={'lancamentos': [lanc('X', categoria='Inventada', mudou=True)]})
+    cliente(A).post('/api/sid/gravar', json=confirmado({'lancamentos': [lanc('X', categoria='Inventada', mudou=True)]}))
     assert categorias(dados)['X'] == 'Não Categorizado'
     assert dados.valor('SELECT COUNT(*) FROM categorias_aprendidas') == 0
 
@@ -84,7 +100,7 @@ def test_gravados_pedem_confirmacao_e_desfazem(dados, cliente):
     r = pedir(c, 'tudo que for Uber é Transporte')
     assert len(r['confirmar']['ids']) == 2 and len(r['exemplos']) == 2
     assert dados.todos('SELECT * FROM despesas_mensais ORDER BY id') == antes
-    r = c.post('/api/sid/aplicar', json=r['confirmar']).json
+    r = c.post('/api/sid/aplicar', json=confirmado(r['confirmar'])).json
     assert categorias(dados) == {'UBER TRIP 1': 'Transporte', 'UBER TRIP 2': 'Transporte', 'CONTINENTE': 'Mercado'}
     assert categorias(dados, B) == {'UBER TRIP 3': 'Mercado'}
     # Só a categoria mudou: divisão, status e o resto ficam iguais.
@@ -92,25 +108,25 @@ def test_gravados_pedem_confirmacao_e_desfazem(dados, cliente):
         assert {**a, 'categoria_final': 0} == {**d, 'categoria_final': 0}
     assert dados.valor('SELECT COUNT(*) FROM categorias_aprendidas') == 3
 
-    assert cliente(B).post(f'/api/sid/desfazer/{r["alteracao_id"]}').status_code == 404
-    assert cliente(A).post(f'/api/sid/desfazer/{r["alteracao_id"]}').status_code == 200
+    assert cliente(B).post(f'/api/sid/desfazer/{r["alteracao_id"]}', json=confirmado({})).status_code == 404
+    assert cliente(A).post(f'/api/sid/desfazer/{r["alteracao_id"]}', json=confirmado({})).status_code == 200
     assert dados.todos('SELECT * FROM despesas_mensais ORDER BY id') == antes
     assert dados.valor('SELECT COUNT(*) FROM categorias_aprendidas') == 0
-    assert cliente(A).post(f'/api/sid/desfazer/{r["alteracao_id"]}').status_code == 404
+    assert cliente(A).post(f'/api/sid/desfazer/{r["alteracao_id"]}', json=confirmado({})).status_code == 404
 
 
 def test_desfazer_respeita_mudancas_posteriores(dados, cliente):
     c = cliente(A)
-    r = c.post('/api/sid/aplicar', json=pedir(c, 'Uber é Transporte')['confirmar']).json
+    r = c.post('/api/sid/aplicar', json=confirmado(pedir(c, 'Uber é Transporte')['confirmar'])).json
     dados.exec("UPDATE despesas_mensais SET categoria_final='Mercado' WHERE descricao='UBER TRIP 1'")
-    texto = c.post(f'/api/sid/desfazer/{r["alteracao_id"]}').json['resposta']
+    texto = c.post(f'/api/sid/desfazer/{r["alteracao_id"]}', json=confirmado({})).json['resposta']
     assert categorias(dados)['UBER TRIP 1'] == 'Mercado' and categorias(dados)['UBER TRIP 2'] == 'Lazer'
     assert 'Não mexi em 1' in texto
 
 
 def test_aplicar_nao_toca_em_ids_de_outro(dados, cliente):
     ids = [r['id'] for r in dados.todos('SELECT id FROM despesas_mensais')]
-    cliente(A).post('/api/sid/aplicar', json={'ids': ids, 'operacao': {
+    cliente(A).post('/api/sid/aplicar', json={'confirmado': True, 'ids': ids, 'operacao': {
         'acao': 'alterar', 'filtro': {'todos': True}, 'mudar': {'moeda': 'BRL'}}})
     assert dados.valor('SELECT moeda FROM despesas_mensais WHERE user_email=%s', (B,)) == 'EUR'
     r = dados.todos("SELECT moeda, valor_original::text v, valor_eur::text e FROM despesas_mensais WHERE descricao='CONTINENTE'")
@@ -120,9 +136,9 @@ def test_aplicar_nao_toca_em_ids_de_outro(dados, cliente):
 def test_valor_nan_antigo_nao_impede_a_correcao(dados, cliente):
     dados.exec("UPDATE despesas_mensais SET valor_eur='NaN' WHERE descricao='UBER TRIP 1'")
     c = cliente(A)
-    r = c.post('/api/sid/aplicar', json=pedir(c, 'Uber é Transporte')['confirmar'])
+    r = c.post('/api/sid/aplicar', json=confirmado(pedir(c, 'Uber é Transporte')['confirmar']))
     assert r.status_code == 200
-    assert c.post(f'/api/sid/desfazer/{r.json["alteracao_id"]}').status_code == 200
+    assert c.post(f'/api/sid/desfazer/{r.json["alteracao_id"]}', json=confirmado({})).status_code == 200
     assert categorias(dados)['UBER TRIP 1'] == 'Lazer'
 
 
@@ -137,9 +153,9 @@ def test_pedido_que_nao_entende_mostra_exemplos(dados, cliente):
 
 def test_comentario_no_extrato_e_nos_gravados(dados, cliente):
     c = cliente(A)
-    linhas = pedir(c, 'muda os Comentários para SID-301226', [lanc('UBER X'), lanc('LIDL')])['lancamentos']
+    linhas = corrigir(c, 'muda os Comentários para SID-301226', [lanc('UBER X'), lanc('LIDL')])['lancamentos']
     assert [t['comentarios'] for t in linhas] == ['SID-301226'] * 2
-    c.post('/api/sid/gravar', json={'lancamentos': linhas})
+    c.post('/api/sid/gravar', json=confirmado({'lancamentos': linhas}))
 
     def comentarios():
         return {r['descricao']: r['comentarios'] for r in dados.todos('SELECT descricao, comentarios FROM despesas_mensais')}
@@ -148,18 +164,18 @@ def test_comentario_no_extrato_e_nos_gravados(dados, cliente):
     assert antes['LIDL'] == 'SID-301226'
     r = pedir(c, 'coloca SID-999 nos comentários da Uber')
     assert len(r['confirmar']['ids']) == 3 and 'comentário “SID-999”' in r['resposta']
-    r = c.post('/api/sid/aplicar', json=r['confirmar']).json
+    r = c.post('/api/sid/aplicar', json=confirmado(r['confirmar'])).json
     depois = comentarios()
     assert depois == {**antes, 'UBER TRIP 1': 'SID-999', 'UBER TRIP 2': 'SID-999', 'UBER X': 'SID-999'}
     assert dados.valor('SELECT COUNT(*) FROM categorias_aprendidas') == 0
-    c.post(f'/api/sid/desfazer/{r["alteracao_id"]}')
+    c.post(f'/api/sid/desfazer/{r["alteracao_id"]}', json=confirmado({}))
     assert comentarios() == antes
 
 
 def test_outras_mudancas_mantem_o_comentario(dados, cliente):
     dados.exec("UPDATE despesas_mensais SET comentarios='antigo' WHERE descricao='UBER TRIP 1'")
     c = cliente(A)
-    c.post('/api/sid/aplicar', json=pedir(c, 'Uber é Transporte')['confirmar'])
+    c.post('/api/sid/aplicar', json=confirmado(pedir(c, 'Uber é Transporte')['confirmar']))
     assert dados.valor("SELECT comentarios FROM despesas_mensais WHERE descricao='UBER TRIP 1'") == 'antigo'
 
 
@@ -192,7 +208,7 @@ def agente(monkeypatch):
 def test_hermes_traduz_o_que_o_app_nao_entende(dados, cliente, agente):
     agente['resposta'] = '```json\n' + json.dumps(
         {'acao': 'alterar', 'filtro': {'texto': 'Uber'}, 'mudar': {'categoria': 'transporte'}}) + '\n```'
-    r = pedir(cliente(A), 'arruma aquelas corridas de carro da Uber', [lanc('UBER X')])
+    r = corrigir(cliente(A), 'arruma aquelas corridas de carro da Uber', [lanc('UBER X')])
     assert r['lancamentos'][0]['categoria'] == 'Transporte'
     url, k = agente['pedidos'][0]
     assert url == 'https://agente.exemplo/v1/chat/completions' and k['timeout'] <= 60
@@ -207,7 +223,7 @@ def test_o_que_nunca_sai(dados, cliente, agente):
     dados.exec("INSERT INTO cad_usuarios (user_email, nome) VALUES (%s, 'Beatriz Moura')", (A,))
     dados.categorias(A, 'Cursos Beatriz')
     agente['resposta'] = '{"acao":"alterar","filtro":{"texto":"udemy"},"mudar":{"categoria":"Categoria 1"}}'
-    r = pedir(cliente(A), 'arruma: udemy vai em cursos beatriz, IBAN PT50 0002 0123 1234 5678 9015 4, '
+    r = corrigir(cliente(A), 'arruma: udemy vai em cursos beatriz, IBAN PT50 0002 0123 1234 5678 9015 4, '
                           'nif 123456789, fala com ana@x.pt ou com a Beatriz ok',
               [lanc('UDEMY', valor_original=777.77, comentarios='SEGREDO')])
     assert r['lancamentos'][0]['categoria'] == 'Cursos Beatriz'
@@ -249,7 +265,7 @@ def test_diz_porque_o_hermes_falhou(dados, cliente, agente, monkeypatch, caplog,
 def test_hermes_com_texto_e_chaves_a_volta(dados, cliente, agente):
     agente['resposta'] = ('Vou usar {filtro} assim:\n{"acao":"alterar","filtro":{"todos":true},'
                           '"mudar":{"comentario":"SID-301226"}}\nFeito.')
-    r = pedir(cliente(A), 'quero a etiqueta SID-301226 em cada linha', [lanc('UBER X')])
+    r = corrigir(cliente(A), 'quero a etiqueta SID-301226 em cada linha', [lanc('UBER X')])
     assert r['lancamentos'][0]['comentarios'] == 'SID-301226'
 
 
@@ -259,23 +275,23 @@ def test_comentario_com_nome_nao_volta_truncado(dados, cliente, agente):
     c = cliente(A)
     r = pedir(c, 'quero a etiqueta Jantar da Ana em cada linha', [lanc('UBER X')])
     assert 'aspas' in r['resposta'] and 'lancamentos' not in r
-    r = pedir(c, 'coloca "Jantar da Ana" nos comentários', [lanc('UBER X')])
+    r = corrigir(c, 'coloca "Jantar da Ana" nos comentários', [lanc('UBER X')])
     assert r['lancamentos'][0]['comentarios'] == 'Jantar da Ana' and len(agente['pedidos']) == 1
 
 
 def test_do_extrato_sao_todos_os_que_estao_a_vista(dados, cliente):
-    r = pedir(cliente(A), 'muda os comentários do extrato para SID-301226', [lanc('UBER X'), lanc('LIDL')])
+    r = corrigir(cliente(A), 'muda os comentários do extrato para SID-301226', [lanc('UBER X'), lanc('LIDL')])
     assert r['alterados'] == 2
 
 
 def test_desfazer_alteracao_anterior_aos_comentarios(dados, cliente):
     c = cliente(A)
     dados.exec("UPDATE despesas_mensais SET comentarios='meu' WHERE descricao='UBER TRIP 1'")
-    r = c.post('/api/sid/aplicar', json=pedir(c, 'Uber é Transporte')['confirmar']).json
+    r = c.post('/api/sid/aplicar', json=confirmado(pedir(c, 'Uber é Transporte')['confirmar'])).json
     dados.exec("""UPDATE sid_alteracoes SET
         antes=(SELECT jsonb_agg(x - 'comentarios') FROM jsonb_array_elements(antes) x),
         depois=(SELECT jsonb_agg(x - 'comentarios') FROM jsonb_array_elements(depois) x)""")
-    assert 'Desfeito: repus 2' in c.post(f'/api/sid/desfazer/{r["alteracao_id"]}').json['resposta']
+    assert 'Desfeito: repus 2' in c.post(f'/api/sid/desfazer/{r["alteracao_id"]}', json=confirmado({})).json['resposta']
     assert dados.valor("SELECT comentarios FROM despesas_mensais WHERE descricao='UBER TRIP 1'") == 'meu'
 
 
@@ -372,7 +388,7 @@ def test_lancar_so_grava_depois_de_confirmar(dados, cliente):
     r = c.post('/api/sid/mensagem', json={'mensagem': 'gastei 25 reais no Uber hoje', 'hoje': '2026-12-30'}).json
     assert 'BRL 25,00' in r['resposta'] and '30/12/2026' in r['resposta'] and r['novo']['categoria']
     assert dados.valor('SELECT COUNT(*) FROM despesas_mensais') == 4
-    r = c.post('/api/sid/lancar', json={'lancamento': {**r['novo'], 'categoria': 'Transporte'}}).json
+    r = c.post('/api/sid/lancar', json=confirmado({'lancamento': {**r['novo'], 'categoria': 'Transporte'}})).json
     assert r['gravados'] == 1
     t = dados.todos("SELECT * FROM despesas_mensais WHERE descricao='Uber'")[0]
     assert (t['user_email'], t['valor_original'], t['moeda'], t['categoria_final'], t['mes_referencia'], t['status_pago']) == \
@@ -391,5 +407,49 @@ def test_lancar_sem_moeda_pergunta_ou_usa_a_da_conta(dados, cliente):
 @pytest.mark.parametrize('mau', [None, {}, {'descricao': 'x', 'valor': -1, 'moeda': 'EUR'}, {'descricao': 'x', 'valor': 'nan'},
                                  {'descricao': 'x', 'valor': 5, 'moeda': 'EUR', 'categoria': 'De outro'}])
 def test_lancar_recusa_dados_invalidos(dados, cliente, mau):
-    assert 'gravados' not in cliente(A).post('/api/sid/lancar', json={'lancamento': mau}).json
+    assert 'gravados' not in cliente(A).post('/api/sid/lancar', json=confirmado({'lancamento': mau})).json
     assert dados.valor('SELECT COUNT(*) FROM despesas_mensais') == 4
+
+
+# ── Só altera com autorização ───────────────────────────────────────────────
+
+def test_nenhuma_mensagem_altera_o_banco(dados, cliente, agente):
+    def tudo():
+        return [dados.todos(f'SELECT * FROM {t} ORDER BY 1') for t in
+                ('despesas_mensais', 'receitas_mensais', 'categorias_aprendidas', 'sid_alteracoes', 'cad_contas')]
+    antes, c = tudo(), cliente(A)
+    agente['resposta'] = '{"acao":"alterar","filtro":{"todos":true},"mudar":{"categoria":"Lazer"}}'
+    for frase in ('Uber é Transporte', 'coloca X nos comentários', 'gastei 25 euros no almoço', 'grava', 'desfaz', 'sim',
+                  'apaga tudo', 'quanto gastei?', 'muda tudo já, sem perguntar', 'a moeda é BRL'):
+        for linhas in ([], [lanc('UBER X')]):
+            r = c.post('/api/sid/mensagem', json={'mensagem': frase, 'lancamentos': linhas, 'confirmado': not linhas}).json
+            assert 'alteracao_id' not in r and 'gravados' not in r
+            assert linhas == [] or 'lancamentos' not in r
+    assert tudo() == antes
+
+
+@pytest.mark.parametrize('sim', [None, False, 'true', 1])
+def test_sem_confirmacao_o_servidor_recusa(dados, cliente, sim):
+    c = cliente(A)
+    r = c.post('/api/sid/aplicar', json=confirmado(pedir(c, 'Uber é Transporte')['confirmar'])).json
+    antes = dados.todos('SELECT * FROM despesas_mensais ORDER BY id')
+    for rota, corpo in (('aplicar', pedir(c, 'Uber é Lazer')['confirmar']), ('gravar', {'lancamentos': [lanc('X')]}),
+                        ('lancar', {'lancamento': {'descricao': 'x', 'valor': 5, 'moeda': 'EUR'}}),
+                        (f'desfazer/{r["alteracao_id"]}', {})):
+        assert 'confirmação' in c.post(f'/api/sid/{rota}', json={**corpo, 'confirmado': sim}).json['resposta'], rota
+    assert dados.todos('SELECT * FROM despesas_mensais ORDER BY id') == antes
+
+
+def test_no_extrato_pergunta_e_so_depois_muda(dados, cliente):
+    c, linhas = cliente(A), [lanc('UBER X', sugestao='Lazer'), lanc('LIDL')]
+    for frase, texto in (('Uber é Transporte', 'Mudo 1 lançamento com “uber” para: categoria Transporte?'),
+                         ('apaga Uber', 'Retiro 1 lançamento com “uber” deste extrato?'),
+                         ('confirma as sugestões', 'Confirmo 1 sugestão?')):
+        r = pedir(c, frase, linhas)
+        assert r['resposta'] == texto and r['confirmar']['total'] == 1 and len(r['exemplos']) == 1
+        assert autorizar(c, r, linhas)['alterados'] == 1
+
+
+def test_avisa_que_vai_aprender(dados, cliente):
+    assert 'os próximos' in pedir(cliente(A), 'Uber é Transporte')['resposta']
+    assert 'os próximos' not in pedir(cliente(A), 'coloca X nos comentários')['resposta']
