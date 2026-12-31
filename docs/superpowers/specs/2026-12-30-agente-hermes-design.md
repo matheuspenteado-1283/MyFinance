@@ -164,7 +164,8 @@ dele, e depois faz as correções em massa que ele pedir por escrito.
   fica como está. Uma mensagem nova anula a proposta anterior. Desfazer não mexe no que mudou depois.
 - **Ajuste por planilha:** a planilha fica na conversa. O agente indica as colunas e a chave, e é o app que compara todas as
   linhas e prepara as diferenças. As que não existem, se repetem ou não se leem são ditas ao usuário.
-- Quando o Hermes falha, a SID diz o motivo. Os pedidos simples resolvem-se no app (`comandos.py`), com a mesma confirmação.
+- Quando o Hermes falha, a SID diz o motivo. Se for o modelo de IA a falhar, o Hermes responde na mesma 200, com
+  `finish_reason: error` e o erro no lugar da resposta: o app trata isso como falha. Os pedidos simples resolvem-se no app (`comandos.py`), com a mesma confirmação.
 - `gunicorn.conf.py` dá 4 fios a cada processo, para um pedido ao agente não parar o app para os outros.
 - **Por fazer (Entrega 2):** o Hermes sugerir a categoria do que o histórico não resolve.
 
@@ -242,7 +243,8 @@ O ciclo:
 A VPS tem o Hermes **0.22.5** em Docker, com 13 perfis. O agente da SID é o perfil `myfinance-sid`, copiado do
 `myfinance-extrator`, que continua igual. `deploy/hermes/configurar-sid.sh` cria-o com os limites abaixo e foi
 testado na imagem oficial v0.22.5. `deploy/hermes/publicar-sid.sh` publica por HTTPS só o caminho de conversa desse
-perfil, no Traefik e no endereço que o Hermes já tem na VPS.
+perfil, no Traefik e no endereço que o Hermes já tem na VPS. `deploy/hermes/modelo-sid.sh` troca o modelo de IA do perfil e
+confirma que ele responde; sem indicar um, experimenta os que os outros perfis usam no mesmo fornecedor.
 
 - Perfil próprio para o MyFinance, separado dos outros agentes da VPS.
 - API ligada: `API_SERVER_ENABLED=true` e `API_SERVER_KEY` longa e aleatória.

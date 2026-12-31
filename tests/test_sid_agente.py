@@ -48,6 +48,9 @@ def hermes(monkeypatch):
         if isinstance(r, Exception):
             raise r
         resposta = h.requests.Response()
+        if isinstance(r, list):   # a resposta inteira do Hermes, tal como ele a manda
+            resposta.status_code, resposta._content = 200, json.dumps(r[0]).encode()
+            return resposta
         resposta.status_code = r if isinstance(r, int) else 200
         conteudo = json.dumps(r, ensure_ascii=False) if isinstance(r, dict) else r
         resposta._content = json.dumps({'choices': [{'message': {'content': conteudo}}]}).encode()
@@ -598,3 +601,12 @@ def test_limpar_apaga_a_conversa(dados, sid, hermes):
     sid.diz('olá', 'Olá.')
     sid.c.post('/api/sid/limpar', json={'conversa': sid.id})
     assert dados.valor('SELECT COUNT(*) FROM sid_conversas') == 0
+
+
+def test_erro_do_modelo_nao_e_uma_resposta(sid):
+    """O Hermes manda 200 com o erro do modelo no lugar da resposta."""
+    r = sid.diz('faz um poema', [{
+        'choices': [{'message': {'content': 'Provider said: HTTP 400: model is not supported'}, 'finish_reason': 'error'}],
+        'hermes': {'completed': False, 'failed': True, 'error': 'HTTP 400: model is not supported'}}])
+    assert 'Provider said' not in r['resposta']
+    assert 'o modelo de IA dele deu erro' in r['resposta']

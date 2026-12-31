@@ -116,6 +116,11 @@ for i in $(seq 20); do
     [ "$i" = 1 ] && echo "O Hermes ainda está a arrancar. Espero até 2 minutos."
     sleep 6
 done
+# O Hermes responde 200 mesmo quando o modelo falha, com o erro no lugar da resposta.
+if [ "$com_chave" = 200 ] && echo "$resposta" | grep -qE '"finish_reason": *"error"'; then
+    com_chave=modelo
+    echo "O modelo de IA do perfil $PERFIL não responde. Troque-o com modelo-sid.sh."
+fi
 # O perfil default tem terminal: este caminho não pode chegar ao Hermes.
 outro=$(curl -s -m 20 -H 'Content-Type: application/json' -d '{}' "https://$ENDERECO/p/default/v1/chat/completions" || true)
 case $outro in *API_SERVER_KEY*) fechado=NAO ;; *) fechado=sim ;; esac
@@ -124,7 +129,7 @@ echo "Com a chave: $com_chave   Sem a chave: $recusa   Outros perfis fechados: $
 passo "Resumo: pode colar no chat, não tem segredos"
 echo "endereço=$ENDERECO rede=$REDE com_chave=$com_chave sem_chave=$recusa outros_fechados=$fechado"
 if [ "$com_chave" != 200 ] || [ "$recusa" != 401 ] || [ "$fechado" != sim ]; then
-    [ "$com_chave" = 200 ] || echo "resposta: $(echo "${resposta%$'\n'*}" | tr '\n' ' ' | cut -c1-300)"
+    [ "$com_chave" = 200 ] || echo "resposta: $(echo "${resposta%$'\n'*}" | tr '\n' ' ' | cut -c1-700)"
     exit 1
 fi
 
