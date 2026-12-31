@@ -25,6 +25,7 @@ def init_all():
         from modules.relatorios.db import init_tables as init_relatorios
         from modules.budget.db import init_tables as init_budget
         from modules.ai_agent.db import init_tables as init_ai_agent
+        from modules.sid.conversas import init_tables as init_sid_conversas
         from modules.sid.db import init_tables as init_sid
 
         init_auth()
@@ -47,5 +48,6 @@ def init_all():
         init_budget()
         init_ai_agent()
         init_sid()
+        init_sid_conversas()
     except Exception as e:
         print(f"[init_all] aviso: {e}", file=sys.stderr)

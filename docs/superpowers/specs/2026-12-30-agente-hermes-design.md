@@ -147,24 +147,25 @@ dele, e depois faz as correções em massa que ele pedir por escrito.
   aberto. Um "sim, mas..." é um pedido novo, não uma autorização. `/api/sid/mensagem` nunca escreve no banco, e as rotas
   que escrevem recusam pedidos sem `confirmado`. O Hermes não tem acesso a nenhuma delas.
 - O extrato em curso é o mesmo da tela de revisão.
-- Sem extrato em curso, o pedido vale para os lançamentos já gravados: a SID mostra quantos são, pede
-  confirmação e permite desfazer. Não apaga lançamentos gravados.
-- Cada pedido vira uma operação (`acao`, `filtro`, `mudar`). Os mais comuns são entendidos no próprio app; os
-  outros seguem para o Hermes, se `HERMES_URL` e `HERMES_API_KEY` existirem. O app valida a operação e executa-a.
-- Pedido do Matheus no mesmo dia: a SID é um agente da aplicação, que lê, consulta e lança, na conta de quem está logado.
-  - **Consulta** despesas e receitas: lista, total, quantidade e maiores, por categoria, mês, conta ou moeda. A pergunta
-    vira um filtro e é o app que consulta o banco. O Hermes não vê os lançamentos nem a resposta.
-  - **Lança** despesas e receitas novas ("gastei 25 euros no almoço hoje"), sempre depois de o usuário confirmar.
-  - **Consulta o resto do app** (`modules/sid/areas.py` entende, `areas_dados.py` responde): planejamento, investimentos,
-    reservas, trader, impostos, empréstimos, saldo do mês, patrimônio, contas e categorias. Usa as mesmas funções das
-    telas, para os números serem iguais. As moedas somam-se à parte, e o total em EUR usa a cotação do dia.
-  - Das contas lê só o nome e a moeda. Número, senha, dados de acesso e comentários nunca são lidos.
-  - **Por ligar:** criar e alterar nessas partes, uma de cada vez e sempre com confirmação; médias; repetidos; por pessoa.
-- Se o Hermes responder em texto corrido, o app pede-lhe uma vez o formato certo, dentro dos mesmos 45 segundos.
-- Muda categoria, moeda, conta, período, tipo, divisão e comentário. Descrição, data e valor não se alteram pelo chat.
-- Quando o Hermes falha, a SID diz o motivo: demorou, recusou (com o código), sem ligação ou resposta ilegível.
-- Ao Hermes segue a frase do usuário, sem e-mails, IBAN, números longos e nomes registados, e a lista de
-  categorias. Lançamentos, valores do extrato e contas não seguem.
+- **O agente trabalha com os dados (decisão do Matheus em 2026-12-31, "Autorizo ver os dados").** Até aí o Hermes só
+  traduzia uma frase solta, sem ver nada, e falhava em pedidos correntes. Agora conversa e usa ferramentas:
+  - `modules/sid/agente.py`: o Hermes responde com texto, que é a resposta ao usuário, ou com
+    `{"ferramenta": ..., "args": ...}`. O app executa, devolve o resultado e repete, até 20 passos por pedido. Um pedido
+    comprido parte-se em várias idas ao servidor, porque o Cloudflare corta aos 100 segundos.
+  - `ferramentas.py`: `consultar`, `resumo` (as contas das telas), `propor`, `cruzar_planilha`, `gravar_extrato` e `desfazer`.
+  - `tabelas.py`: as áreas, os campos que o agente conhece e o que cada tela calcula sozinha (EUR, divisão, período).
+    O que não está nessa lista não existe para ele. Todo o acesso é filtrado pelo usuário da sessão.
+  - `conversas.py`: a conversa e a proposta à espera (`sid_conversas`, apagadas ao limpar ou após 7 dias sem uso) e o
+    registo para desfazer (`sid_operacoes`).
+- Insere, altera e apaga em todas as áreas, também descrição, data e valor. As contas não se apagam pelo chat, porque
+  guardam dados de acesso.
+- **Nada muda sem confirmação:** o agente só propõe. O antes e o depois mostrados saem dos dados que vão ser gravados, e não
+  do texto dele. `/api/sid/confirmar` grava só essa proposta, uma vez, numa transação. Uma linha que tenha mudado entretanto
+  fica como está. Uma mensagem nova anula a proposta anterior. Desfazer não mexe no que mudou depois.
+- **Ajuste por planilha:** a planilha fica na conversa. O agente indica as colunas e a chave, e é o app que compara todas as
+  linhas e prepara as diferenças. As que não existem, se repetem ou não se leem são ditas ao usuário.
+- Quando o Hermes falha, a SID diz o motivo. Os pedidos simples resolvem-se no app (`comandos.py`), com a mesma confirmação.
+- `gunicorn.conf.py` dá 4 fios a cada processo, para um pedido ao agente não parar o app para os outros.
 - **Por fazer (Entrega 2):** o Hermes sugerir a categoria do que o histórico não resolve.
 
 ### 4.3 Gravação direta
@@ -176,6 +177,17 @@ dele, e depois faz as correções em massa que ele pedir por escrito.
 - Cada importação automática pode ser desfeita com um clique.
 
 ### 4.4 O que sai do app
+
+Há três canais, com regras diferentes:
+
+- **Conversa com a SID** (`modules/sid/sigilo.py`): segue o que cada pedido precisar, ou seja, descrições, valores, datas,
+  categorias, comentários, nomes de contas e de pessoas, e as planilhas anexadas. Autorizado pelo Matheus em 2026-12-31, e vale
+  para todos os usuários do app. E-mails, IBAN e números de conta ou cartão seguem como um código (`[oculto-1]`), que o app
+  troca de volta. Senhas, dados de acesso, agência e número das contas nunca são lidos, e se aparecerem noutro texto são tapados.
+- **Leitura de extratos** (4.2.3): amostra mascarada, ou a imagem inteira.
+- **Sugestão de categorias** (Entrega 2, por fazer): a tabela e as regras seguintes.
+
+O que segue passa pelo Hermes da VPS e pelo fornecedor do modelo configurado nele, e pode ficar no histórico dos dois.
 
 | Sai | Nunca sai |
 |---|---|

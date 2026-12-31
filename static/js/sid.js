@@ -12,6 +12,8 @@
     let conta = '';
     let ultimoEnvio = null;     // { arquivos, conta, ids }: para ler outra vez se o agente errou
     let perguntou = false;      // a última mensagem da SID espera um sim ou não
+    let conversaId = null;      // a conversa guardada no servidor, para o agente se lembrar do que já foi dito
+    let falaDoAgente = false;   // a última pergunta é do agente: a resposta escrita vai para ele, e não para um botão
 
     const plural = (n, um, varios) => `${n} ${n === 1 ? um : varios}`;
     const lancamentos = n => plural(n, 'lançamento', 'lançamentos');
@@ -26,6 +28,7 @@
         msg.className = `sid-msg ${quem} ${classe}`;
         msg.innerHTML = html;
         conversa.append(msg);
+        if (quem === 'sid') falaDoAgente = false;
         if (quem === 'sid') perguntou = [...msg.querySelectorAll('p')].some(p => /\?(\s|$)/.test(p.textContent.trim()));
         const visiveis = acoes.filter(Boolean);
         if (visiveis.length) {
@@ -129,13 +132,38 @@
             if (r.ok) window.CONTAS_CACHE = contas = await r.json();
         } catch (e) { /* sem contas: segue sem perguntar */ }
         const nomes = [...new Set(contas.map(c => c.descricao).filter(Boolean))];
-        if (!nomes.length) return importar('');
-        dizer('De que conta é este extrato?', opcoesDeConta(nomes));
+        if (!nomes.length) nomes.push('Extrato sem conta');
+        dizer('De que conta é este extrato? Se for uma planilha para conferir ou ajustar dados, escolha “Ajustar dados”.', opcoesDeConta(nomes));
     }
 
     function opcoesDeConta(nomes) {
         const escolher = (nome, texto) => () => { escrever('eu', escHtml(texto)); importar(nome); };
-        return [...nomes.map(n => [n, escolher(n, n)]), ['Outra ou não sei', escolher('', 'Outra ou não sei')]];
+        const semConta = nomes.length === 1 && nomes[0] === 'Extrato sem conta';
+        return [...(semConta ? [['É um extrato', escolher('', 'É um extrato')]]
+            : [...nomes.map(n => [n, escolher(n, n)]), ['Outra ou não sei', escolher('', 'Outra ou não sei')]]),
+            ['Ajustar dados', () => { escrever('eu', 'Ajustar dados'); anexarPlanilha(); }]];
+    }
+
+    // Uma planilha para cruzar com o que já está no MyFinance, e não um extrato por lançar.
+    function anexarPlanilha() {
+        const [arquivo, ...resto] = arquivos;
+        arquivos = [];
+        if (resto.length) { pedidoPendente = ''; return dizer('Envie uma planilha de cada vez, por favor.', acoesDoExtrato()); }
+        const envio = new FormData();
+        envio.append('arquivo', arquivo);
+        if (conversaId) envio.append('conversa', conversaId);
+        return trabalhar('A abrir a planilha...', async pronto => {
+            const resposta = await fetch('/api/sid/planilha', { method: 'POST', body: envio });
+            const r = await resposta.json().catch(() => ({}));
+            pronto();
+            const texto = pedidoPendente;
+            pedidoPendente = '';
+            if (!resposta.ok || !r.conversa) return falha(r.error || r.resposta || 'Não consegui abrir a planilha. Tente de novo.', acoesDoExtrato());
+            conversaId = r.conversa;
+            if (texto) { ocupada = false; return mandar(texto, true); }
+            dizer(`Recebi a planilha, com ${plural(r.linhas, 'linha', 'linhas')}. O que quer que eu faça com ela? Por exemplo: “compara com as despesas de dezembro e corrige os valores” ou “atualiza o planejamento de 2027”.`, acoesDoExtrato());
+            falaDoAgente = true;
+        });
     }
 
     function importar(nome, reler = null) {
@@ -249,8 +277,8 @@
         return executar({ operacao, confirmado: true });
     }
 
-    function mandar(texto) {
-        escrever('eu', escHtml(texto));
+    function mandar(texto, jaEscrito = false) {
+        if (!jaEscrito) escrever('eu', escHtml(texto));
         return executar({ mensagem: texto });
     }
 
@@ -268,6 +296,7 @@
             igual.click();
             return true;
         }
+        if (falaDoAgente) return false;
         const palavras = semAcentos(texto).split(/[^a-z]+/).filter(Boolean);
         if (!palavras.length || /\d/.test(texto)) return false;
         const principais = botoes.filter(b => b.className === 'principal');
@@ -278,6 +307,7 @@
         const nao = !sim && /^(nao|n|cancel|deix|esque)/.test(palavras[0]) && palavras.every(p => NAO.has(p));
         if (!sim && !nao) return false;
         const esperava = perguntou;
+        if (!esperava && !botoes.length) return false;
         escrever('eu', escHtml(texto));
         if (!esperava) dizer('Não tenho nada à espera da sua confirmação.', acoesDoExtrato());
         else if (nao) {
@@ -294,9 +324,17 @@
             guardarEdicoesDaRevisao();
             const antes = porGravar();
             const copia = structuredClone(parsedTransactions);
-            const r = await pedir('/api/sid/mensagem', { ...corpo, ...relogio(), lancamentos: antes });
+            const envio = { ...relogio(), lancamentos: antes };
+            let r = await pedir('/api/sid/mensagem', { ...corpo, ...envio, conversa: conversaId });
+            // Um pedido comprido faz-se por etapas, para o servidor não cortar a meio.
+            for (let i = 0; r.continuar && i < 12; i++) {
+                conversaId = r.conversa;
+                r = await pedir('/api/sid/mensagem', { continuar: true, ...envio, conversa: conversaId });
+            }
             pronto();
+            if (r.conversa) conversaId = r.conversa;
             if (r.error) return falha(r.error, acoesDoExtrato());
+            if (r.agente) return responderComoAgente(r, antes, copia);
             if (r.acao === 'gravar') return proporGravar();
             if (r.acao === 'desfazer') {
                 if (desfazer) dizer('Desfaço a última correção?', [['Desfazer', () => desfazer(), true], ['Cancelar', () => dizer('Ficou tudo como estava.', acoesDoExtrato())]]);
@@ -320,6 +358,102 @@
         });
     }
 
+    // ── Respostas e propostas do agente ──────────────────────────────────────
+    // O texto do agente: parágrafos, listas com "- " e **negrito**. Tudo o resto aparece tal como veio.
+    function formatar(texto) {
+        const linha = t => escHtml(t).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>');
+        return texto.split(/\n{2,}/).map(bloco => {
+            let html = '', itens = [];
+            const fecharLista = () => { if (itens.length) html += `<ul>${itens.map(i => `<li>${i}</li>`).join('')}</ul>`; itens = []; };
+            for (const l of bloco.split('\n').map(x => x.trim()).filter(Boolean)) {
+                const item = l.match(/^[-*•]\s+(.*)/);
+                if (item) itens.push(linha(item[1])); else { fecharLista(); html += `<p>${linha(l.replace(/^#+\s*/, ''))}</p>`; }
+            }
+            fecharLista();
+            return html;
+        }).join('');
+    }
+
+    function mostrarDoInicio(msg) {
+        // Resposta comprida: fica à vista o início, e não o fim.
+        if (msg.offsetHeight > conversa.clientHeight) conversa.scrollTop += msg.getBoundingClientRect().top - conversa.getBoundingClientRect().top - 8;
+    }
+
+    function responderComoAgente(r, antes, copia) {
+        if (r.falhou) { falha(r.resposta, acoesDoExtrato()); falaDoAgente = true; return; }
+        if (r.acao === 'gravar') { escrever('sid', formatar(r.resposta)); return proporGravar(); }
+        if (r.acao === 'desfazer') {
+            const repor = desfazer || (r.operacao_id && (() => desfazerOperacao(r.operacao_id)));
+            if (!repor) return dizer('Não há nenhuma alteração minha para desfazer.', acoesDoExtrato());
+            return dizer(desfazer || !r.o_que ? 'Desfaço a última alteração?' : `${r.o_que}?`, [['Desfazer', repor, true],
+                ['Cancelar', () => dizer('Ficou tudo como estava.', acoesDoExtrato())]]);
+        }
+        if (r.proposta) return proporDoAgente(r, antes, copia);
+        mostrarDoInicio(escrever('sid', formatar(r.resposta), acoesDoExtrato()));
+        falaDoAgente = true;
+    }
+
+    function proporDoAgente(r, antes, copia) {
+        const p = r.proposta;
+        const exemplo = (e, comuns) => {
+            // O que muda igual em todas já está dito em cima.
+            const muda = e.mudancas.filter(m => !comuns.has(m.campo) || m.antes);
+            return `<tr><td>${escHtml(e.nome)}<small>${escHtml(e.detalhe)}</small>${muda.map(m =>
+                `<div class="sid-muda"><span>${escHtml(m.campo)}</span> ${m.antes ? `<s>${escHtml(m.antes)}</s> → ` : ''}<b>${escHtml(m.depois || 'vazio')}</b></div>`).join('')}</td></tr>`;
+        };
+        const passos = p.passos.map(x => {
+            const comuns = new Set(x.mudancas.filter(m => m.includes(': “')).map(m => m.split(':')[0]));
+            return `<div class="sid-passo"><p><b>${escHtml(x.titulo)}</b></p>
+                ${x.mudancas.length ? `<ul>${x.mudancas.map(m => `<li>${escHtml(m)}</li>`).join('')}</ul>` : ''}
+                <table class="sid-lista">${x.exemplos.map(e => exemplo(e, comuns)).join('')}</table>
+                ${x.total > x.exemplos.length ? `<p>E mais ${x.total - x.exemplos.length}.</p>` : ''}</div>`;
+        }).join('');
+        const msg = escrever('sid', `${formatar(r.resposta)}${passos}
+            ${p.avisos.length ? `<div class="sid-avisos"><p>Atenção</p><ul>${p.avisos.map(a => `<li>${escHtml(a)}</li>`).join('')}</ul></div>` : ''}
+            <p>Confirma?</p>`, [
+            [p.botao, () => confirmar(p.id, antes, copia), true],
+            ['Cancelar', () => {
+                pedir('/api/sid/cancelar', { conversa: conversaId, proposta: p.id }).catch(() => {});
+                dizer('Ficou tudo como estava.', acoesDoExtrato());
+            }]]);
+        mostrarDoInicio(msg);
+    }
+
+    function confirmar(id, antes, copia) {
+        return trabalhar('A gravar...', async pronto => {
+            const r = await pedir('/api/sid/confirmar', { conversa: conversaId, proposta: id, confirmado: true });
+            pronto();
+            if (r.error) return falha(r.error, acoesDoExtrato());
+            if (r.extrato) {
+                const mudar = new Map(r.extrato.mudar.map(t => [t.id, t])), fora = new Set(r.extrato.retirar);
+                receber(antes, porGravar().filter(t => !fora.has(t.id)).map(t => ({ ...t, ...mudar.get(t.id) })));
+                desfazer = async () => {
+                    parsedTransactions = copia;
+                    desfazer = null;
+                    atualizarTabela();
+                    dizer(`Desfeito. ${faltaFazer()}`, acoesDoExtrato());
+                };
+                return dizer(`${r.resposta} ${faltaFazer()}`, acoesDoExtrato());
+            }
+            if (!r.operacao_id) return dizer(r.resposta, acoesDoExtrato());
+            desfazer = () => desfazerOperacao(r.operacao_id);
+            const extra = acoesDoExtrato().filter(a => a && a[0] !== 'Desfazer');
+            dizer(r.resposta, [['Desfazer', () => desfazer()], ...extra]);
+            atualizarTelas(r.areas);
+        });
+    }
+
+    function desfazerOperacao(id) {
+        return trabalhar('A desfazer...', async pronto => {
+            const r = await pedir(`/api/sid/desfazer_operacao/${id}`, { confirmado: true, conversa: conversaId });
+            desfazer = null;
+            pronto();
+            if (r.error) return falha(r.error, acoesDoExtrato());
+            dizer(r.resposta, acoesDoExtrato());
+            atualizarTelas(r.areas);
+        });
+    }
+
     // "Hoje" é o dia de quem escreve, não o do servidor.
     function relogio() {
         const d = new Date(), dois = n => String(n).padStart(2, '0');
@@ -332,9 +466,7 @@
             <td>${escHtml(g.nome)}<small>${escHtml(g.detalhe ?? lancamentos(g.quantidade))}</small></td>
             <td>${escHtml(g.moeda || '')} ${formatCurrency(g.valor)}</td></tr>`).join('')}</table>`;
         escrever('sid', `<p>${escHtml(r.resposta)}</p>${corpo}${mais ? `<p>E mais ${mais}.</p>` : ''}`, acoesDoExtrato());
-        // Resposta comprida: fica à vista o início, e não o fim.
-        const msg = [...conversa.querySelectorAll('.sid-msg.sid')].pop();
-        if (msg.offsetHeight > conversa.clientHeight) conversa.scrollTop += msg.getBoundingClientRect().top - conversa.getBoundingClientRect().top - 8;
+        mostrarDoInicio([...conversa.querySelectorAll('.sid-msg.sid')].pop());
     }
 
     function proporLancamento(r) {
@@ -402,7 +534,7 @@
         const linhas = porGravar();
         if (!linhas.length) return dizer('Não há nenhum extrato por gravar. Anexe um para começar.');
         return trabalhar('A gravar...', async pronto => {
-            const r = await pedir('/api/sid/gravar', { lancamentos: linhas, confirmado: true, ...relogio() });
+            const r = await pedir('/api/sid/gravar', { lancamentos: linhas, confirmado: true, conversa: conversaId, ...relogio() });
             pronto();
             if (r.error) return falha(r.error, acoesDoExtrato());
             if (r.gravados === undefined) return dizer(r.resposta, acoesDoExtrato());
@@ -419,9 +551,30 @@
     // As telas são position: fixed, por isso offsetParent é sempre null.
     const visivel = id => $(id).getClientRects().length > 0;
 
-    function atualizarDespesas() {
-        if (visivel('despesasMensaisModule')) loadDespesasMensais();
+    const TELAS = {
+        despesas: ['despesasMensaisModule', () => loadDespesasMensais()],
+        receitas: ['receitasMensaisModule', () => loadReceitasMensais()],
+        planejamento: ['budgetModule', () => loadBudget()],
+        investimentos: ['lctoInvestimentosModule', () => loadLctoInvestimentos()],
+        reservas: ['reservasModule', () => loadReservas()],
+        trader: ['traderModule', () => loadTraderPositions()],
+        impostos: ['impostosModule', () => loadImpostosTable()],
+        emprestimos: ['emprestimosModule', () => loadEmprestimos()],
+        categorias_despesa: ['cadDespesasModule', () => loadDespesas()],
+        categorias_receita: ['cadReceitasModule', () => loadReceitas()],
+        contas: ['cadContasModule', () => loadContas()],
+        tipos_investimento: ['cadInvestimentosModule', () => loadInvestimentos()],
+        tipos_imposto: ['cadTipoImpostoModule', () => loadTipoImposto()],
+    };
+
+    // Se a tela da área alterada estiver aberta, mostra logo os dados novos.
+    function atualizarTelas(areas) {
+        for (const area of new Set(areas.map(a => a.replace('_mensal', '')))) {
+            const [modulo, carregar] = TELAS[area] || [];
+            if (modulo && $(modulo) && visivel(modulo)) carregar();
+        }
     }
+    const atualizarDespesas = () => atualizarTelas(['despesas']);
 
     async function verDespesas(mes) {
         openModule('despesas_mensais');
@@ -455,6 +608,9 @@
             parsedTransactions = [];
             reviewMedicaoId = null;
         }
+        if (conversaId) pedir('/api/sid/limpar', { conversa: conversaId }).catch(() => {});
+        conversaId = null;
+        falaDoAgente = false;
         arquivos = [];
         pedidoPendente = conta = campo.value = campo.style.height = '';
         desfazer = ultimoEnvio = null;
@@ -470,7 +626,7 @@
         if (!conversa.children.length) {
             const linhas = porGravar().length;
             escrever('sid', `<p>Olá, sou a SID.</p><p>Anexe um extrato em qualquer formato, até foto: eu leio, converto para o formato do MyFinance e categorizo com base no seu histórico.</p>
-                <p>Também respondo sobre todo o MyFinance, corrijo e lanço. Por exemplo: “quanto gastei este mês por categoria?”, “quanto tenho investido?”, “tudo que for Uber é Transporte” ou “gastei 25 euros no almoço hoje”.</p>
+                <p>Também consulto, lanço e altero dados em todo o MyFinance, e ajusto pelo que vier numa planilha. Escreva como falaria com uma pessoa. Antes de alterar, mostro o que vai mudar e espero a sua confirmação.</p>
                 ${linhas ? `<p>Tem ${lancamentos(linhas)} em revisão por gravar.</p>` : ''}`,
                 [['Anexar extrato', () => ficheiro.click(), true], ...acoesDoExtrato()]);
         }
@@ -495,6 +651,7 @@
             if (c) { escrever('eu', escHtml(texto)); return importar(c.descricao); }
             pedidoPendente = texto;
             escrever('eu', escHtml(texto));
+            if (/planilha|ajust|compar|confer|cruz|atualiz/.test(semAcentos(texto))) return anexarPlanilha();
             const nomes = [...new Set((window.CONTAS_CACHE || []).map(x => x.descricao).filter(Boolean))];
             return dizer('Faço isso assim que ler o extrato. De que conta é?', opcoesDeConta(nomes));
         }

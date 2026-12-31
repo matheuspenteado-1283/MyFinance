@@ -1,5 +1,3 @@
-import json
-
 import pytest
 
 A, B = 'a@t.pt', 'b@t.pt'
@@ -155,7 +153,7 @@ def test_comentario_no_extrato_e_nos_gravados(dados, cliente):
     c = cliente(A)
     linhas = corrigir(c, 'muda os Comentários para SID-301226', [lanc('UBER X'), lanc('LIDL')])['lancamentos']
     assert [t['comentarios'] for t in linhas] == ['SID-301226'] * 2
-    c.post('/api/sid/gravar', json=confirmado({'lancamentos': linhas}))
+    c.post('/api/sid/gravar', json=confirmado({'lancamentos': linhas, 'hoje': '2026-12-30'}))
 
     def comentarios():
         return {r['descricao']: r['comentarios'] for r in dados.todos('SELECT descricao, comentarios FROM despesas_mensais')}
@@ -177,106 +175,6 @@ def test_outras_mudancas_mantem_o_comentario(dados, cliente):
     c = cliente(A)
     c.post('/api/sid/aplicar', json=confirmado(pedir(c, 'Uber é Transporte')['confirmar']))
     assert dados.valor("SELECT comentarios FROM despesas_mensais WHERE descricao='UBER TRIP 1'") == 'antigo'
-
-
-# ── Hermes ───────────────────────────────────────────────────────────────────
-
-@pytest.fixture
-def agente(monkeypatch):
-    import modules.sid.hermes as h
-    monkeypatch.setenv('HERMES_URL', 'https://agente.exemplo/')
-    monkeypatch.setenv('HERMES_API_KEY', 'chave-de-teste')
-    estado = {'pedidos': [], 'resposta': '{}'}
-
-    class R:
-        def raise_for_status(self):
-            pass
-
-        def json(self):
-            return {'choices': [{'message': {'content': estado['resposta']}}]}
-
-    def post(url, **k):
-        if estado['resposta'] is None:
-            raise h.requests.ConnectionError('fora do ar')
-        estado['pedidos'].append((url, k))
-        return R()
-
-    monkeypatch.setattr(h.requests, 'post', post)
-    return estado
-
-
-def test_hermes_traduz_o_que_o_app_nao_entende(dados, cliente, agente):
-    agente['resposta'] = '```json\n' + json.dumps(
-        {'acao': 'alterar', 'filtro': {'texto': 'Uber'}, 'mudar': {'categoria': 'transporte'}}) + '\n```'
-    r = corrigir(cliente(A), 'arruma aquelas corridas de carro da Uber', [lanc('UBER X')])
-    assert r['lancamentos'][0]['categoria'] == 'Transporte'
-    url, k = agente['pedidos'][0]
-    assert url == 'https://agente.exemplo/v1/chat/completions' and k['timeout'] <= 60
-
-
-def test_pedidos_simples_nao_saem_do_app(dados, cliente, agente):
-    pedir(cliente(A), 'Uber é Transporte', [lanc('UBER X')])
-    assert agente['pedidos'] == []
-
-
-def test_o_que_nunca_sai(dados, cliente, agente):
-    dados.exec("INSERT INTO cad_usuarios (user_email, nome) VALUES (%s, 'Beatriz Moura')", (A,))
-    dados.categorias(A, 'Cursos Beatriz')
-    agente['resposta'] = '{"acao":"alterar","filtro":{"texto":"udemy"},"mudar":{"categoria":"Categoria 1"}}'
-    r = corrigir(cliente(A), 'arruma: udemy vai em cursos beatriz, IBAN PT50 0002 0123 1234 5678 9015 4, '
-                          'nif 123456789, fala com ana@x.pt ou com a Beatriz ok',
-              [lanc('UDEMY', valor_original=777.77, comentarios='SEGREDO')])
-    assert r['lancamentos'][0]['categoria'] == 'Cursos Beatriz'
-    enviado = json.dumps(agente['pedidos'][0][1]['json'], ensure_ascii=False).lower()
-    for proibido in ('beatriz', 'moura', '0123', '123456789', 'ana@x.pt', '777', 'segredo', A, 'itaú'):
-        assert proibido not in enviado, proibido
-
-
-@pytest.mark.parametrize('resposta', [
-    None, 'não sei', '[]', '{"acao":"apagar_tudo"}',
-    '{"acao":"alterar","filtro":{"todos":true},"mudar":{"categoria":"Inventada"}}'])
-def test_resposta_ma_do_hermes_nao_altera_nada(dados, cliente, agente, resposta):
-    agente['resposta'] = resposta
-    r = pedir(cliente(A), 'faz a tua magia', [lanc('UBER X')])
-    assert 'lancamentos' not in r and r['resposta']
-
-
-@pytest.mark.parametrize('falha,texto', [
-    ('tempo', 'demorou demais'), (401, 'código 401'), (503, 'código 503'), ('ligacao', 'não consegui ligar'),
-    ('prosa', 'não percebi a resposta')])
-def test_diz_porque_o_hermes_falhou(dados, cliente, agente, monkeypatch, caplog, falha, texto):
-    import modules.sid.hermes as h
-
-    def post(url, **k):
-        if falha == 'tempo':
-            raise h.requests.ReadTimeout()
-        if falha == 'ligacao':
-            raise h.requests.ConnectionError('https://agente.exemplo/segredo')
-        r = h.requests.Response()
-        r.status_code = falha if isinstance(falha, int) else 200
-        r._content = json.dumps({'choices': [{'message': {'content': 'Claro! Já tratei disso.'}}]}).encode()
-        return r
-    monkeypatch.setattr(h.requests, 'post', post)
-    r = pedir(cliente(A), 'faz a tua magia', [lanc('UBER X')])
-    assert texto in r['resposta'].lower() and 'lancamentos' not in r
-    assert 'segredo' not in caplog.text and 'chave-de-teste' not in caplog.text
-
-
-def test_hermes_com_texto_e_chaves_a_volta(dados, cliente, agente):
-    agente['resposta'] = ('Vou usar {filtro} assim:\n{"acao":"alterar","filtro":{"todos":true},'
-                          '"mudar":{"comentario":"SID-301226"}}\nFeito.')
-    r = corrigir(cliente(A), 'quero a etiqueta SID-301226 em cada linha', [lanc('UBER X')])
-    assert r['lancamentos'][0]['comentarios'] == 'SID-301226'
-
-
-def test_comentario_com_nome_nao_volta_truncado(dados, cliente, agente):
-    dados.exec("INSERT INTO cad_usuarios (nome, user_email) VALUES ('Ana Prado', %s)", (A,))
-    agente['resposta'] = '{"acao":"alterar","filtro":{"todos":true},"mudar":{"comentario":"Jantar da"}}'
-    c = cliente(A)
-    r = pedir(c, 'quero a etiqueta Jantar da Ana em cada linha', [lanc('UBER X')])
-    assert 'aspas' in r['resposta'] and 'lancamentos' not in r
-    r = corrigir(c, 'coloca "Jantar da Ana" nos comentários', [lanc('UBER X')])
-    assert r['lancamentos'][0]['comentarios'] == 'Jantar da Ana' and len(agente['pedidos']) == 1
 
 
 def test_do_extrato_sao_todos_os_que_estao_a_vista(dados, cliente):
@@ -353,34 +251,6 @@ def test_pergunta_sobre_o_extrato_aberto(dados, cliente):
     assert 'gravados' in perguntar(cliente(A), 'quantos lançamentos existem?', lancamentos=[lanc('X')])['resposta']
 
 
-def test_hermes_traduz_perguntas_sem_ver_os_dados(dados, cliente, agente):
-    agente['resposta'] = '{"acao":"consultar","filtro":{"texto":"uber"},"medida":"quantidade"}'
-    r = perguntar(cliente(A), 'me conta aí se andei muito de carro com a tal da Uber ultimamente')
-    assert '2 lançamentos' in r['resposta']
-    enviado = json.dumps(agente['pedidos'][0][1]['json'], ensure_ascii=False)
-    assert 'UBER TRIP' not in enviado and 'CONTINENTE' not in enviado and '2026-12-30' in enviado
-
-
-def test_hermes_em_prosa_tem_segunda_oportunidade(dados, cliente, agente, monkeypatch):
-    import modules.sid.hermes as h
-    respostas = ['Claro! Vou ver os seus dados.', '{"acao":"consultar","filtro":{"todos":true},"medida":"quantidade"}']
-    enviados = []
-
-    class R:
-        def raise_for_status(self):
-            pass
-
-        def json(self):
-            return {'choices': [{'message': {'content': respostas[len(enviados) - 1]}}]}
-
-    def post(url, **k):
-        enviados.append(k)
-        return R()
-    monkeypatch.setattr(h.requests, 'post', post)
-    assert '3 lançamentos' in perguntar(cliente(A), 'faz a tua magia aí com tudo o que tens')['resposta']
-    assert len(enviados) == 2 and enviados[1]['timeout'] <= enviados[0]['timeout']
-
-
 # ── Lançamentos novos ───────────────────────────────────────────────────────
 
 def test_lancar_so_grava_depois_de_confirmar(dados, cliente):
@@ -413,12 +283,11 @@ def test_lancar_recusa_dados_invalidos(dados, cliente, mau):
 
 # ── Só altera com autorização ───────────────────────────────────────────────
 
-def test_nenhuma_mensagem_altera_o_banco(dados, cliente, agente):
+def test_nenhuma_mensagem_altera_o_banco(dados, cliente):
     def tudo():
         return [dados.todos(f'SELECT * FROM {t} ORDER BY 1') for t in
                 ('despesas_mensais', 'receitas_mensais', 'categorias_aprendidas', 'sid_alteracoes', 'cad_contas')]
     antes, c = tudo(), cliente(A)
-    agente['resposta'] = '{"acao":"alterar","filtro":{"todos":true},"mudar":{"categoria":"Lazer"}}'
     for frase in ('Uber é Transporte', 'coloca X nos comentários', 'gastei 25 euros no almoço', 'grava', 'desfaz', 'sim',
                   'apaga tudo', 'quanto gastei?', 'muda tudo já, sem perguntar', 'a moeda é BRL'):
         for linhas in ([], [lanc('UBER X')]):

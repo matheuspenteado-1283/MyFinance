@@ -104,6 +104,18 @@ def aprender(conn, user_email, regras):
     return [{'padrao': p, 'antes': antigas.get(p), 'depois': c} for p, c in regras.items()]
 
 
+def esquecer(conn, user_email, mudadas):
+    """Desfaz o que `aprender` devolveu."""
+    for r in mudadas:
+        chave = (user_email, r['padrao'], r['depois'])
+        if r['antes'] is None:
+            conn.execute('DELETE FROM categorias_aprendidas '
+                         'WHERE user_email=%s AND padrao_descricao=%s AND categoria=%s', chave)
+        else:
+            conn.execute('UPDATE categorias_aprendidas SET categoria=%s '
+                         'WHERE user_email=%s AND padrao_descricao=%s AND categoria=%s', (r['antes'], *chave))
+
+
 def aprender_agora(user_email, regras):
     conn = get_connection()
     try:
@@ -149,14 +161,7 @@ def desfazer(user_email, alteracao_id):
                  if a['id'] in atuais and depois[a['id']].items() <= atuais[a['id']].items()]
         if repor:
             _escrever(conn, user_email, repor)
-        for r in alt['regras']:
-            chave = (user_email, r['padrao'], r['depois'])
-            if r['antes'] is None:
-                conn.execute('DELETE FROM categorias_aprendidas '
-                             'WHERE user_email=%s AND padrao_descricao=%s AND categoria=%s', chave)
-            else:
-                conn.execute('UPDATE categorias_aprendidas SET categoria=%s '
-                             'WHERE user_email=%s AND padrao_descricao=%s AND categoria=%s', (r['antes'], *chave))
+        esquecer(conn, user_email, alt['regras'])
         conn.commit()
         return {'repostos': len(repor), 'mantidos': len(alt['antes']) - len(repor)}
     finally:
