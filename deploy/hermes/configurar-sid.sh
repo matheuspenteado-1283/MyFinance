@@ -130,6 +130,10 @@ printf 'header = "Authorization: Bearer %s"\n' "$k" |
         -d '{"model":"hermes-agent","messages":[{"role":"user","content":"Responda só com a palavra: pronto"}]}'
 E
     ) || true
+    # O Hermes responde 200 mesmo quando o modelo falha, com o erro no lugar da resposta.
+    if [ "$ok" = 200 ] && docker exec "$C" grep -qE '"finish_reason": *"error"' /tmp/sid-teste; then
+        ok=modelo
+    fi
     [ "$ok" = 200 ] && break
     case $ok in 000|404|401) sleep 3 ;; *) break ;; esac
 done
@@ -137,8 +141,9 @@ if [ "$ok" = 200 ]; then
     echo "A SID respondeu."
 else
     echo "Não respondeu (código $ok):"
-    docker exec "$C" head -c 400 /tmp/sid-teste 2>/dev/null || true
+    docker exec "$C" head -c 700 /tmp/sid-teste 2>/dev/null || true
     echo
+    [ "$ok" = modelo ] && echo "O modelo de IA deste perfil não responde. Troque-o com modelo-sid.sh."
 fi
 docker exec "$C" rm -f /tmp/sid-teste
 recusa=$(sem_chave "$PORTA$CAMINHO")
