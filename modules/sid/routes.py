@@ -10,7 +10,7 @@ from modules.extratos.moeda import normalizar as normalizar_moeda
 
 from modules.receitas_mensais.db import get_receitas_mensais
 
-from . import areas_dados, bp, consultas, db, hermes, lancar
+from . import areas_dados, bp, consultas, conversas, db, lancar
 from .comandos import interpretar
 from .operacoes import (
     OperacaoInvalida, alterar, confirmar_sugestoes, descrever_filtro, descrever_mudanca, dia_br, filtrar, mes_br,
@@ -55,7 +55,7 @@ def _marcar(comentarios, hoje):
 
 
 def _operacao(corpo, ctx):
-    """Do botão, do texto ou, se o app não entender o texto, do Hermes."""
+    """Do botão ou, sem o agente, do texto que o próprio app entende."""
     if corpo.get('operacao'):
         return validar(corpo['operacao'], ctx)
     mensagem = str(corpo.get('mensagem') or '').strip()[:1000]
@@ -63,15 +63,9 @@ def _operacao(corpo, ctx):
         # Com um extrato aberto, "do extrato" são todos os lançamentos à vista.
         mensagem = re.sub(r'(?<!\w)(?:d|n)(?:o|esse|este) extrato(?!\w)', '', mensagem, flags=re.I)
     op = interpretar(mensagem, ctx, _hoje(corpo))
-    if op:
-        return validar(op, ctx)
-    if mensagem and hermes.configurado():
-        try:
-            return validar(hermes.pedir_operacao(mensagem, ctx, _hoje(corpo)), ctx)
-        except hermes.HermesIndisponivel as e:
-            raise OperacaoInvalida(f'Este pedido precisava do agente, mas {e}. Tente de novo ou peça de outra '
-                                   'forma, por exemplo: “quanto gastei este mês?” ou “tudo que for Uber é Transporte”.') from None
-    raise OperacaoInvalida(AJUDA)
+    if not op:
+        raise OperacaoInvalida(AJUDA)
+    return validar(op, ctx)
 
 
 def _lancamentos(corpo):
@@ -136,28 +130,24 @@ def _regras(linhas):
     return {p: c for p, c in regras.items() if p not in conflito}
 
 
-@bp.route('/api/sid/mensagem', methods=['POST'])
-@login_required
-def mensagem():
-    """Responde ou propõe. Nada muda sem `confirmado`, que só vale para o extrato aberto: o resto tem rota própria."""
-    user = session['user_email']
-    corpo = request.get_json(silent=True) or {}
+def responder_sem_agente(user, corpo, op=None):
+    """O que o app resolve sozinho: os botões do extrato e os pedidos simples quando o agente não está.
+    Nada muda sem `confirmado`, que só vale para o extrato aberto: o resto tem rota própria."""
     ctx = db.contexto(user)
-    op = _operacao(corpo, ctx)
+    op = validar(op, ctx) if op else _operacao(corpo, ctx)
     linhas = _lancamentos(corpo)
     if op['acao'] == 'conversa':
-        return jsonify({'resposta': op['resposta'] or AJUDA})
+        return {'resposta': op['resposta'] or AJUDA}
     if op['acao'] in ('gravar', 'desfazer'):
-        return jsonify({'acao': op['acao']})
+        return {'acao': op['acao']}
     if op['acao'] == 'consultar':
-        return jsonify(areas_dados.responder(user, op, ctx, _hoje(corpo)) if op.get('area')
-                       else _consultar(user, op, corpo, linhas))
+        return (areas_dados.responder(user, op, ctx, _hoje(corpo)) if op.get('area')
+                else _consultar(user, op, corpo, linhas))
     if op['acao'] == 'lancar':
-        return jsonify(_propor_lancamento(user, op['lancamento'], corpo, ctx))
+        return _propor_lancamento(user, op['lancamento'], corpo, ctx)
     if linhas:
-        return jsonify(_no_extrato(linhas, op, ctx) if corpo.get('confirmado') is True
-                       else _propor_no_extrato(linhas, op, ctx))
-    return jsonify(_propor_nos_gravados(user, op, ctx, _fuso(corpo)))
+        return _no_extrato(linhas, op, ctx) if corpo.get('confirmado') is True else _propor_no_extrato(linhas, op, ctx)
+    return _propor_nos_gravados(user, op, ctx, _fuso(corpo))
 
 
 def _consultar(user, op, corpo, linhas):
@@ -349,4 +339,5 @@ def gravar():
     texto = f'Gravei {plural(r["saved"])} em Despesas Mensais, com {_marcar("", _hoje(corpo))} nos comentários.'
     if r['skipped_duplicates']:
         texto += f' {plural(r["skipped_duplicates"])} já existiam e ficaram de fora.'
+    conversas.anotar(user, corpo.get('conversa'), f'O usuário confirmou a gravação do extrato. {texto}')
     return jsonify({'resposta': texto, 'gravados': r['saved']})

@@ -80,3 +80,10 @@ body.is-authenticated #reviewSection.full-screen-mode .action-bar { padding-righ
 }
 
 .sid-avisos { margin: 8px 0; padding: 8px 11px; border-left: 3px solid #e0b45c; background: rgba(224, 180, 92, 0.1); border-radius: 6px; }
+
+.sid-passo + .sid-passo { margin-top: 12px; }
+.sid-painel .sid-msg .sid-passo p { margin-bottom: 2px; }
+.sid-muda { margin-top: 3px; font-size: 0.83rem; }
+.sid-muda span { color: #9fb0b8; }
+.sid-muda s { color: #9fb0b8; }
+.sid-muda b { color: #cfe6ed; font-weight: 600; }

@@ -1,4 +1,4 @@
-"""Sobe o app com dados de exemplo e cotação fixa, para o teste no navegador (revisao.js).
+"""Sobe o app com dados de exemplo e cotação fixa, para os testes no navegador (revisao.js, sid.js e, com SID_AGENTE=1, sid_agente.js).
 
     TEST_DATABASE_URL=postgresql://postgres@localhost:5455/mftest python tests/e2e/servidor.py
 """
@@ -50,6 +50,48 @@ def _responder(mensagens, _limite):
 
 
 agente._perguntar = _responder
+
+if os.getenv('SID_AGENTE'):
+    # Agente de mentira na conversa: a cada frase conhecida corresponde um guião de ferramentas e uma resposta.
+    from modules.sid import hermes
+    os.environ.update(HERMES_URL='http://agente.invalid', HERMES_API_KEY='teste')
+
+    def _usa(nome, **args):
+        return json.dumps({'ferramenta': nome, 'args': args})
+
+    def _muda(filtro, valores, area='despesas'):
+        return _usa('propor', operacoes=[{'area': area, 'tipo': 'alterar', 'filtros': [filtro], 'valores': valores}])
+
+    _GUIOES = {
+        'Altere os comentários': [_usa('consultar', area='despesas', campos=['descricao']),
+                                  _muda({'campo': 'moeda', 'op': 'igual', 'valor': 'BRL'}, {'comentarios': 'SID-301226'}),
+                                  'Encontrei as despesas e preparei o comentário **SID-301226**.'],
+        'agora faz o mesmo': [_muda({'campo': 'descricao', 'op': 'contem', 'valor': 'continente'}, {'comentarios': 'SID-301226'}),
+                              'Preparei o mesmo para o Continente.'],
+        'quanto gastei': [_usa('consultar', area='despesas', agrupar=['categoria_final'], medidas=['soma:valor_eur']),
+                          'Em novembro gastou:\n- **Mercado**: EUR 100,00\n- **Saúde**: EUR 16,00\n\nQuer ver <b>outro</b> mês?'],
+        'sim': ['Claro. Qual?'],
+        'corrige o talho': [_usa('propor', operacoes=[{'area': 'despesas', 'tipo': 'alterar', 'ids': [2], 'valores': {
+            'descricao': 'TALHO', 'valor_original': 80, 'data': '2026-11-06'}}, {'area': 'despesas', 'tipo': 'inserir', 'linhas': [
+                {'descricao': 'Almoço', 'valor_original': 25, 'moeda': 'EUR', 'data': '2026-11-20'}]}]), 'Preparei as duas coisas.'],
+        'desfaz': [_usa('desfazer'), 'Vou pedir a confirmação.'],
+        'compara com a planilha': [_usa('consultar', area='planilha'), _usa(
+            'cruzar_planilha', area='planejamento', chave={'categoria_nome': 'A'}, campos={'valor_nov': 'B'}, fixos={'ano': 2026}),
+            'Comparei a planilha com o planejamento.'],
+        'talho da foto': [_muda({'campo': 'descricao', 'op': 'contem', 'valor': 'talho'}, {'categoria': 'Mercado'}, 'extrato'),
+                          'Preparei a categoria Mercado.'],
+        'guarda o extrato': [_usa('gravar_extrato'), 'Pode confirmar.'],
+    }
+
+    def _conversar(mensagens, _limite):
+        frase = next(i for i in range(len(mensagens) - 1, -1, -1) if mensagens[i]['role'] == 'user'
+                     and not mensagens[i]['content'].startswith('[Resultado'))
+        texto = mensagens[frase]['content'].split('\n\n')[-1]
+        guiao = next((g for f, g in _GUIOES.items() if texto.startswith(f)), None)
+        if not guiao:
+            raise hermes.requests.ConnectionError('fora do ar')
+        return guiao[(len(mensagens) - 1 - frase) // 2]
+    hermes.perguntar = _conversar
 
 app = create_app()
 app.config['UPLOAD_FOLDER'] = tempfile.mkdtemp()
